@@ -81,6 +81,21 @@ fn wait_for_tcp(port: u16) -> Result<TcpStream, Box<dyn Error>> {
     Ok(stream)
 }
 
+pub fn render_debug_view(ui: &mut imgui::Ui) {
+    ui.window("Hello world")
+        .size([300.0, 100.0], imgui::Condition::FirstUseEver)
+        .build(|| {
+            ui.text("Hello world!");
+            ui.text("This...is...imgui-rs on WGPU!");
+            ui.separator();
+            let mouse_pos = ui.io().mouse_pos;
+            ui.text(format!(
+                "Mouse Position: ({:.1},{:.1})",
+                mouse_pos[0], mouse_pos[1]
+            ));
+        });
+}
+
 pub fn handle_debugger<M: Memory>(cpu: &mut Cpu<M>) -> NextCpuAction {
     if !cpu.run {
         // TODO: what do to when cpu is stopped because of STP?

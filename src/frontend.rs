@@ -325,6 +325,12 @@ struct App<M> {
 struct State {
     pixels: Pixels<'static>,
     window: Arc<Window>,
+    #[cfg(feature = "debugger")]
+    platform: imgui_winit_support::WinitPlatform,
+    #[cfg(feature = "debugger")]
+    renderer: imgui_wgpu::Renderer,
+    #[cfg(feature = "debugger")]
+    imgui: imgui::Context,
 }
 
 impl<M: Memory> ApplicationHandler for App<M> {
@@ -349,27 +355,119 @@ impl<M: Memory> ApplicationHandler for App<M> {
             Pixels::new(WIDTH, HEIGHT, surface_texture).expect("pixels framebuffer created")
         };
         pixels.set_scaling_mode(ScalingMode::Fill);
-        self.state = Some(State { window, pixels });
+
+        #[cfg(feature = "debugger")]
+        {
+            let mut imgui = imgui::Context::create();
+            imgui.set_ini_filename(None);
+            imgui.set_log_filename(None);
+            let mut platform = imgui_winit_support::WinitPlatform::new(&mut imgui);
+            platform.attach_window(
+                imgui.io_mut(),
+                &window,
+                imgui_winit_support::HiDpiMode::Default,
+            );
+
+            let renderer_config = imgui_wgpu::RendererConfig {
+                texture_format: pixels.surface_texture_format(),
+                ..imgui_wgpu::RendererConfig::new()
+            };
+            let renderer = imgui_wgpu::Renderer::new(
+                &mut imgui,
+                pixels.device(),
+                pixels.queue(),
+                renderer_config,
+            );
+
+            self.state = Some(State {
+                window,
+                pixels,
+                platform,
+                renderer,
+                imgui,
+            });
+        }
+        #[cfg(not(feature = "debugger"))]
+        {
+            self.state = Some(State { window, pixels });
+        }
     }
 
-    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        if self.input.process_window_event(&event) {
-            let Some(state) = &mut self.state else {
-                return;
-            };
+    fn window_event(&mut self, _: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
 
+        if self.input.process_window_event(&event) {
             let raw_pixels = state.pixels.frame_mut();
             vid::render_pixels(
                 &mut self.cpu.memory,
                 bytemuck::cast_slice_mut(raw_pixels),
                 &self.palette,
             );
+
+            #[cfg(feature = "debugger")]
+            {
+                let ui = state.imgui.frame();
+                crate::debugger::render_debug_view(ui);
+                state.platform.prepare_render(ui, &state.window);
+                let draw_data = state.imgui.render();
+                state
+                    .pixels
+                    .render_with(|encoder, render_target, ctx| {
+                        ctx.scaling_renderer.render(encoder, render_target);
+
+                        let mut rpass =
+                            encoder.begin_render_pass(&pixels::wgpu::RenderPassDescriptor {
+                                label: None,
+                                color_attachments: &[Some(
+                                    pixels::wgpu::RenderPassColorAttachment {
+                                        view: render_target,
+                                        resolve_target: None,
+                                        ops: pixels::wgpu::Operations {
+                                            load: pixels::wgpu::LoadOp::Load,
+                                            store: pixels::wgpu::StoreOp::Store,
+                                        },
+                                        depth_slice: None,
+                                    },
+                                )],
+                                depth_stencil_attachment: None,
+                                timestamp_writes: None,
+                                occlusion_query_set: None,
+                                multiview_mask: None,
+                            });
+                        state
+                            .renderer
+                            .render(draw_data, &ctx.queue, &ctx.device, &mut rpass)?;
+                        Ok(())
+                    })
+                    .expect("render error");
+            }
+
+            #[cfg(not(feature = "debugger"))]
             state.pixels.render().expect("render error");
+        } else {
+            let event = winit::event::Event::<()>::WindowEvent { window_id, event };
+            state
+                .platform
+                .handle_event(state.imgui.io_mut(), &state.window, &event);
         }
     }
 
-    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+    fn device_event(&mut self, _: &ActiveEventLoop, device_id: DeviceId, event: DeviceEvent) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+
         self.input.process_device_event(&event);
+
+        #[cfg(feature = "debugger")]
+        {
+            let event = winit::event::Event::<()>::DeviceEvent { device_id, event };
+            state
+                .platform
+                .handle_event(state.imgui.io_mut(), &state.window, &event);
+        }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -421,6 +519,10 @@ impl<M: Memory> ApplicationHandler for App<M> {
                 }
             }
             let elapsed = self.last_frame_start.elapsed();
+
+            #[cfg(feature = "debugger")]
+            state.imgui.io_mut().update_delta_time(elapsed);
+
             self.last_frame_start = Instant::now();
             elapsed
         } else {
@@ -438,6 +540,10 @@ impl<M: Memory> ApplicationHandler for App<M> {
 
             let now = Instant::now();
             let realtime_elapsed = now - self.last_frame_start;
+
+            #[cfg(feature = "debugger")]
+            state.imgui.io_mut().update_delta_time(realtime_elapsed);
+
             self.last_frame_start = now;
             let mut catchup = Duration::ZERO;
             while catchup < realtime_elapsed {
@@ -464,6 +570,12 @@ impl<M: Memory> ApplicationHandler for App<M> {
         trace!(
             "frame time: {frame_time:?}, instructions: {total_instructions}, cycles: {total_cycles}"
         );
+
+        #[cfg(feature = "debugger")]
+        state
+            .platform
+            .prepare_frame(state.imgui.io_mut(), &state.window)
+            .expect("imgui prepare_frame");
 
         state.window.request_redraw();
     }

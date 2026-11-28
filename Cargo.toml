@@ -15,7 +15,7 @@ members = ["single_step_tests"]
 [features]
 default = ["sound", "debugger"]
 sound = ["dep:rodio", "dep:ringbuf"]
-debugger = ["dep:gdbstub"]
+debugger = ["dep:gdbstub", "dep:imgui", "dep:imgui-winit-support", "dep:imgui-wgpu"]
 
 [dependencies]
 bitfields = "3.2"
@@ -30,6 +30,9 @@ thiserror = "2"
 
 # debugger
 gdbstub = { version = "0.7", optional = true }
+imgui = { version = "0.12", optional = true }
+imgui-winit-support = { version = "0.13", optional = true }
+imgui-wgpu = { version = "0.28.0", optional = true }
 
 # graphics
 bytemuck = { version = "1.25", features = ["derive"] }
