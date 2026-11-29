@@ -2,7 +2,7 @@
 
 Emulate the [Cody Computer](https://www.codycomputer.org/).
 
-Contains a 65C02 emulator and a re-implementation of the Cody firmware.
+Contains a 65C02 emulator, debugger and a re-implementation of the Cody firmware.
 
 ## Running from source
 ```
