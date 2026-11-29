@@ -278,6 +278,14 @@ fn render_debug_view_impl<M: Memory>(
                     cpu.debugger.memory_view_selected = vec![false; len];
                 }
 
+                let first_mem_line = (cpu.debugger.memory_view_start & !0xF) >> 4;
+                let last_mem_line = (cpu.debugger.memory_view_end & !0xF) >> 4;
+                let total_rows = 1 + last_mem_line
+                    .checked_sub(first_mem_line)
+                    .map(|x| x + 1)
+                    .unwrap_or_default()
+                    .min(16);
+
                 let _t = ui.begin_table_header_with_sizing(
                     "memory-view",
                     std::array::from_fn::<_, 17, _>(|i| {
@@ -295,7 +303,7 @@ fn render_debug_view_impl<M: Memory>(
                         | imgui::TableFlags::SCROLL_Y
                         | imgui::TableFlags::PRECISE_WIDTHS
                         | imgui::TableFlags::NO_KEEP_COLUMNS_VISIBLE,
-                    [0.0, 17.0 * ui.text_line_height_with_spacing()],
+                    [0.0, total_rows as f32 * ui.text_line_height_with_spacing()],
                     0.0,
                 );
 
@@ -316,6 +324,15 @@ fn render_debug_view_impl<M: Memory>(
                     }
                     ui.table_set_column_index((addr & 0xF) as usize + 1);
 
+                    // color memory of current pc and breakpoints
+                    let _ct = if addr == cpu.pc {
+                        Some(ui.push_style_color(imgui::StyleColor::Text, [0.0, 1.0, 1.0, 1.0]))
+                    } else if cpu.debugger.breakpoints.contains(&addr) {
+                        Some(ui.push_style_color(imgui::StyleColor::Text, [1.0, 0.0, 0.0, 1.0]))
+                    } else {
+                        None
+                    };
+
                     let value = cpu.memory.force_read_u8(addr);
                     let idx = (addr - cpu.debugger.memory_view_start) as usize;
                     if ui
@@ -325,6 +342,9 @@ fn render_debug_view_impl<M: Memory>(
                     {
                         // broken
                     }
+
+                    drop(_ct); // reset color
+
                     if ui.is_item_hovered() && ui.is_mouse_double_clicked(imgui::MouseButton::Left)
                     {
                         ui.open_popup("edit-mem");
@@ -364,17 +384,23 @@ fn render_debug_view_impl<M: Memory>(
             }
 
             if ui.collapsing_header("Breakpoints", imgui::TreeNodeFlags::empty()) {
-                let mut new_bp: u16 = 0;
+                let mut new_bp_buf = String::new();
                 if ui
-                    .input_scalar("Add", &mut new_bp)
-                    .display_format("%04X")
+                    .input_text("Add##Breakpoint", &mut new_bp_buf)
+                    .chars_hexadecimal(true)
                     .enter_returns_true(true)
                     .build()
+                    && let Ok(new_bp) = u16::from_str_radix(&new_bp_buf, 16)
                 {
+                    new_bp_buf.clear(); // new_bp_buf is not preserved anyway so this does not matter
                     cpu.debugger.breakpoints.insert(new_bp);
                 }
+
                 ui.child_window("breakpoint-list")
-                    .size([0.0, 8.0 * ui.text_line_height()])
+                    .size([
+                        0.0,
+                        cpu.debugger.breakpoints.len().min(8) as f32 * ui.text_line_height(),
+                    ])
                     .always_vertical_scrollbar(true)
                     .build(|| {
                         let mut bps: Vec<_> = cpu.debugger.breakpoints.iter().copied().collect();
