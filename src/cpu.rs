@@ -47,7 +47,7 @@ pub struct Cpu<M> {
     /// cycles elapsed since turning on
     cycle: usize,
     #[cfg(feature = "debugger")]
-    pub debugger: Option<crate::debugger::Debugger>,
+    pub debugger: crate::debugger::Debugger,
 }
 
 impl<M: Memory> Cpu<M> {
@@ -64,7 +64,7 @@ impl<M: Memory> Cpu<M> {
             run: false,
             wai: false,
             cycle: 0,
-            debugger: Some(debugger),
+            debugger: debugger,
         };
         cpu.reset();
         cpu
@@ -82,7 +82,8 @@ impl<M: Memory> Cpu<M> {
             run: false,
             wai: false,
             cycle: 0,
-            debugger: None,
+            #[cfg(feature = "debugger")]
+            debugger: crate::debugger::Debugger::default(),
         };
         cpu.reset();
         cpu
@@ -110,7 +111,7 @@ impl<M: Memory> Cpu<M> {
     pub fn step_instruction(&mut self) -> u8 {
         #[cfg(feature = "debugger")]
         {
-            let next_action = crate::debugger::handle_debugger(self);
+            let next_action = crate::debugger::handle_debugger_pre(self);
             match next_action {
                 crate::debugger::NextCpuAction::Pause => return 0,
                 crate::debugger::NextCpuAction::Stop => {
@@ -141,7 +142,7 @@ impl<M: Memory> Cpu<M> {
             }
         }
 
-        if !self.wai {
+        let cycles = if !self.wai {
             let pc = self.pc;
             let opcode = get_instruction(self.read_u8_inc_pc());
             let cycles = if let Some(opcode) = opcode {
@@ -500,12 +501,17 @@ impl<M: Memory> Cpu<M> {
             };
 
             self.cycle = self.cycle.wrapping_add(cycles as usize);
-            return cycles;
-        }
+            cycles
+        } else {
+            // cycles for WAI check
+            // TODO: find exact value
+            1
+        };
 
-        // cycles for WAI check
-        // TODO: find exact value
-        1
+        #[cfg(feature = "debugger")]
+        crate::debugger::handle_debugger_post(self);
+
+        cycles
     }
 
     fn read_u8_inc_pc(&mut self) -> u8 {

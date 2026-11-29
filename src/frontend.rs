@@ -43,10 +43,17 @@ pub struct FrontendOptions {
     pub palette: [Color; 16],
     pub no_sound: bool,
     pub dc_blocker_parameter: Option<f64>,
-    /// If given start the gdbstub on the given port
-    pub gdb_port: Option<u16>,
+    pub debugger: Option<DebuggerType>,
     /// Try to guess reset vector based on memory map
     pub guess_reset_vector: bool,
+}
+
+#[derive(Debug)]
+pub enum DebuggerType {
+    /// Builtin debugger with an overlay in the emulator window
+    Builtin,
+    /// External debugger via gdbstub on the given TCP port
+    Gdbstub { port: u16 },
 }
 
 #[derive(Debug)]
@@ -277,28 +284,51 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
     );
 
     #[cfg(feature = "debugger")]
-    let cpu = {
-        if let Some(port) = options.gdb_port {
-            info!("Starting gdbstub");
-            let debugger = crate::debugger::start_gdbstub(port)?;
-            Cpu::new_with_debugger(memory, debugger)
-        } else {
-            Cpu::new(memory)
+    let (cpu, builtin_debugger) = {
+        match options.debugger {
+            Some(debugger) => match debugger {
+                DebuggerType::Builtin => {
+                    info!("Starting builtin debugger");
+                    let debugger = crate::debugger::start_builtin_debugger()?;
+                    (Cpu::new_with_debugger(memory, debugger), true)
+                }
+                DebuggerType::Gdbstub { port } => {
+                    info!("Starting gdbstub");
+                    let debugger = crate::debugger::start_gdbstub(port)?;
+                    (Cpu::new_with_debugger(memory, debugger), false)
+                }
+            },
+            _ => (Cpu::new(memory), false),
         }
     };
     #[cfg(not(feature = "debugger"))]
     let cpu = Cpu::new(memory);
+
+    let keyboard = Keyboard::new(
+        if options.physical_keyboard {
+            KeyboardEmulation::Physical
+        } else {
+            KeyboardEmulation::Logical
+        },
+        key_state,
+    );
+
+    #[cfg(feature = "debugger")]
     let mut app = App {
         state: None,
         cpu,
-        keyboard: Keyboard::new(
-            if options.physical_keyboard {
-                KeyboardEmulation::Physical
-            } else {
-                KeyboardEmulation::Logical
-            },
-            key_state,
-        ),
+        builtin_debugger,
+        keyboard,
+        palette: options.palette,
+        fast: options.fast,
+        last_frame_start: Instant::now(),
+        input: WinitInputHelper::new(),
+    };
+    #[cfg(not(feature = "debugger"))]
+    let mut app = App {
+        state: None,
+        cpu,
+        keyboard,
         palette: options.palette,
         fast: options.fast,
         last_frame_start: Instant::now(),
@@ -315,6 +345,8 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
 struct App<M> {
     state: Option<State>,
     cpu: Cpu<M>,
+    #[cfg(feature = "debugger")]
+    builtin_debugger: bool,
     keyboard: Keyboard,
     palette: [Color; 16],
     fast: bool,
@@ -322,15 +354,18 @@ struct App<M> {
     input: WinitInputHelper,
 }
 
+#[cfg(feature = "debugger")]
+struct ImguiState {
+    platform: imgui_winit_support::WinitPlatform,
+    renderer: imgui_wgpu::Renderer,
+    imgui: imgui::Context,
+}
+
 struct State {
     pixels: Pixels<'static>,
     window: Arc<Window>,
     #[cfg(feature = "debugger")]
-    platform: imgui_winit_support::WinitPlatform,
-    #[cfg(feature = "debugger")]
-    renderer: imgui_wgpu::Renderer,
-    #[cfg(feature = "debugger")]
-    imgui: imgui::Context,
+    imgui_state: Option<ImguiState>,
 }
 
 impl<M: Memory> ApplicationHandler for App<M> {
@@ -357,7 +392,7 @@ impl<M: Memory> ApplicationHandler for App<M> {
         pixels.set_scaling_mode(ScalingMode::Fill);
 
         #[cfg(feature = "debugger")]
-        {
+        if self.builtin_debugger {
             let mut imgui = imgui::Context::create();
             imgui.set_ini_filename(None);
             imgui.set_log_filename(None);
@@ -382,9 +417,17 @@ impl<M: Memory> ApplicationHandler for App<M> {
             self.state = Some(State {
                 window,
                 pixels,
-                platform,
-                renderer,
-                imgui,
+                imgui_state: Some(ImguiState {
+                    platform,
+                    renderer,
+                    imgui,
+                }),
+            });
+        } else {
+            self.state = Some(State {
+                window,
+                pixels,
+                imgui_state: None,
             });
         }
         #[cfg(not(feature = "debugger"))]
@@ -407,11 +450,11 @@ impl<M: Memory> ApplicationHandler for App<M> {
             );
 
             #[cfg(feature = "debugger")]
-            {
-                let ui = state.imgui.frame();
-                crate::debugger::render_debug_view(ui);
-                state.platform.prepare_render(ui, &state.window);
-                let draw_data = state.imgui.render();
+            if let Some(imgui_state) = &mut state.imgui_state {
+                let ui = imgui_state.imgui.frame();
+                crate::debugger::render_debug_view(ui, &mut self.cpu);
+                imgui_state.platform.prepare_render(ui, &state.window);
+                let draw_data = imgui_state.imgui.render();
                 state
                     .pixels
                     .render_with(|encoder, render_target, ctx| {
@@ -436,21 +479,41 @@ impl<M: Memory> ApplicationHandler for App<M> {
                                 occlusion_query_set: None,
                                 multiview_mask: None,
                             });
-                        state
-                            .renderer
-                            .render(draw_data, &ctx.queue, &ctx.device, &mut rpass)?;
+                        imgui_state.renderer.render(
+                            draw_data,
+                            &ctx.queue,
+                            &ctx.device,
+                            &mut rpass,
+                        )?;
                         Ok(())
                     })
                     .expect("render error");
+            } else {
+                state.pixels.render().expect("render error");
             }
 
             #[cfg(not(feature = "debugger"))]
             state.pixels.render().expect("render error");
         } else {
-            let event = winit::event::Event::<()>::WindowEvent { window_id, event };
+            #[cfg(feature = "debugger")]
+            if let Some(imgui_state) = &mut state.imgui_state {
+                let event = winit::event::Event::<()>::WindowEvent { window_id, event };
+                imgui_state.platform.handle_event(
+                    imgui_state.imgui.io_mut(),
+                    &state.window,
+                    &event,
+                );
+            }
+        }
+
+        if let Some(size) = self.input.window_resized()
+            && size.width > 0
+            && size.height > 0
+        {
             state
-                .platform
-                .handle_event(state.imgui.io_mut(), &state.window, &event);
+                .pixels
+                .resize_surface(size.width, size.height)
+                .expect("framebuffer resized");
         }
     }
 
@@ -462,11 +525,11 @@ impl<M: Memory> ApplicationHandler for App<M> {
         self.input.process_device_event(&event);
 
         #[cfg(feature = "debugger")]
-        {
+        if let Some(imgui_state) = &mut state.imgui_state {
             let event = winit::event::Event::<()>::DeviceEvent { device_id, event };
-            state
+            imgui_state
                 .platform
-                .handle_event(state.imgui.io_mut(), &state.window, &event);
+                .handle_event(imgui_state.imgui.io_mut(), &state.window, &event);
         }
     }
 
@@ -485,16 +548,6 @@ impl<M: Memory> ApplicationHandler for App<M> {
         let Some(state) = &mut self.state else {
             return;
         };
-
-        if let Some(size) = self.input.window_resized()
-            && size.width > 0
-            && size.height > 0
-        {
-            state
-                .pixels
-                .resize_surface(size.width, size.height)
-                .expect("framebuffer resized");
-        }
 
         const FPS: f64 = 60.0 / 1.001;
         const FRAME_NANOS: f64 = FPS / 1000000000.0;
@@ -521,7 +574,9 @@ impl<M: Memory> ApplicationHandler for App<M> {
             let elapsed = self.last_frame_start.elapsed();
 
             #[cfg(feature = "debugger")]
-            state.imgui.io_mut().update_delta_time(elapsed);
+            if let Some(imgui_state) = &mut state.imgui_state {
+                imgui_state.imgui.io_mut().update_delta_time(elapsed);
+            }
 
             self.last_frame_start = Instant::now();
             elapsed
@@ -542,7 +597,12 @@ impl<M: Memory> ApplicationHandler for App<M> {
             let realtime_elapsed = now - self.last_frame_start;
 
             #[cfg(feature = "debugger")]
-            state.imgui.io_mut().update_delta_time(realtime_elapsed);
+            if let Some(imgui_state) = &mut state.imgui_state {
+                imgui_state
+                    .imgui
+                    .io_mut()
+                    .update_delta_time(realtime_elapsed);
+            }
 
             self.last_frame_start = now;
             let mut catchup = Duration::ZERO;
@@ -572,10 +632,12 @@ impl<M: Memory> ApplicationHandler for App<M> {
         );
 
         #[cfg(feature = "debugger")]
-        state
-            .platform
-            .prepare_frame(state.imgui.io_mut(), &state.window)
-            .expect("imgui prepare_frame");
+        if let Some(imgui_state) = &mut state.imgui_state {
+            imgui_state
+                .platform
+                .prepare_frame(imgui_state.imgui.io_mut(), &state.window)
+                .expect("imgui prepare_frame");
+        }
 
         state.window.request_redraw();
     }

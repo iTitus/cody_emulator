@@ -75,7 +75,7 @@ struct Cli {
 
     /// Color palette used for rendering.
     #[arg(long, value_enum, default_value_t)]
-    palette: Palette,
+    palette: CliPalette,
 
     /// Disable sound playback.
     #[arg(long, default_value_t = false)]
@@ -85,11 +85,11 @@ struct Cli {
     #[arg(long, default_value_t = 0.995)]
     dc_blocker_parameter: f64,
 
-    /// Start the gdbstub and wait for connections.
-    #[arg(long, default_value_t = false)]
-    gdb: bool,
+    /// Start the given debugger and pause the cpu.
+    #[arg(long, value_enum, default_value_t)]
+    debugger: CliDebuggerType,
 
-    /// Configure the TCP port for the gdbstub.
+    /// Set the TCP port for the gdbstub.
     #[arg(long, default_value_t = 9001)]
     gdb_port: u16,
 
@@ -99,19 +99,27 @@ struct Cli {
 }
 
 #[derive(Debug, Default, Copy, Clone, ValueEnum)]
-enum Palette {
+enum CliPalette {
     #[default]
     Standard,
     Alternative,
 }
 
-impl Palette {
+impl CliPalette {
     fn as_color_array(self) -> [cody_emulator::device::vid::Color; 16] {
         match self {
-            Palette::Standard => cody_emulator::device::vid::Color::DEFAULT_PALETTE,
-            Palette::Alternative => cody_emulator::device::vid::Color::ALTERNATIVE_PALETTE,
+            Self::Standard => cody_emulator::device::vid::Color::DEFAULT_PALETTE,
+            Self::Alternative => cody_emulator::device::vid::Color::ALTERNATIVE_PALETTE,
         }
     }
+}
+
+#[derive(Debug, Default, Copy, Clone, ValueEnum)]
+enum CliDebuggerType {
+    #[default]
+    None,
+    Builtin,
+    Gdbstub,
 }
 
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -233,7 +241,13 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             None
         },
-        gdb_port: cli.gdb.then_some(cli.gdb_port),
+        debugger: match cli.debugger {
+            CliDebuggerType::None => None,
+            CliDebuggerType::Builtin => Some(crate::frontend::DebuggerType::Builtin),
+            CliDebuggerType::Gdbstub => {
+                Some(crate::frontend::DebuggerType::Gdbstub { port: cli.gdb_port })
+            }
+        },
         guess_reset_vector: true,
     })?;
     Ok(())

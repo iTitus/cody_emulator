@@ -285,7 +285,6 @@ impl Sid {
 
         #[cfg(feature = "sound")]
         {
-            use log::warn;
             use ringbuf::traits::Producer;
 
             // make_output
@@ -303,7 +302,7 @@ impl Sid {
             if let Some(producer) = &mut self.producer {
                 let r = producer.try_push(output.wrapping_sub(0x8000) as i16);
                 if r.is_err() {
-                    warn!("audio buffer overrun");
+                    // warn!("audio buffer overrun");
                 }
             }
         }
@@ -364,7 +363,6 @@ impl Memory for Sid {
 #[cfg(feature = "sound")]
 mod rodio_output {
     use super::*;
-    use log::warn;
     use ringbuf::traits::Consumer;
     use std::time::Duration;
 
@@ -392,7 +390,7 @@ mod rodio_output {
             // 0 is the equilibrium value (silence)
             Some(
                 self.inner.try_pop().unwrap_or_else(|| {
-                    warn!("audio buffer underrun");
+                    // warn!("audio buffer underrun");
                     self.fallback
                 }) as rodio::Sample
                     / 32_768.0,

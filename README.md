@@ -47,10 +47,10 @@ Options:
           Disable sound playback
       --dc-blocker-parameter <DC_BLOCKER_PARAMETER>
           DC Blocker (Audio Filter) P parameter [default: 0.995]
-      --gdb
-          Start the gdbstub and wait for connections
+      --debugger <DEBUGGER>
+          Start the given debugger and pause the cpu [default: none] [possible values: none, builtin, gdbstub]
       --gdb-port <GDB_PORT>
-          Configure the TCP port for the gdbstub [default: 9001]
+          Set the TCP port for the gdbstub [default: 9001]
   -v, --verbose...
           Each time this option is added increases the default logging level
   -h, --help

@@ -12,20 +12,45 @@ use crate::{
     memory::Memory,
 };
 
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+#[derive(Debug, Default, Copy, Clone, Eq, PartialEq)]
 pub enum NextCpuAction {
-    Pause,
+    #[default]
     Resume,
+    Pause,
     Step,
     Stop,
 }
 
 #[derive(Debug)]
 pub struct Debugger {
-    tx: std::sync::mpsc::Sender<CpuToDebuggerMessage>,
-    rx: std::sync::mpsc::Receiver<DebuggerToCpuMessage>,
+    gdb_connection: Option<GdbConnection>,
     pub next_action: NextCpuAction,
     pub breakpoints: HashSet<u16>,
+    /// True if the cpu just hit a breakpoint, used to skip it when the cpu is resumed again.
+    pub breakpoint_hit: bool,
+    memory_view_selected: Vec<bool>,
+    memory_view_start: u16,
+    memory_view_end: u16,
+}
+
+impl Default for Debugger {
+    fn default() -> Self {
+        Self {
+            gdb_connection: None,
+            next_action: NextCpuAction::default(),
+            breakpoints: HashSet::default(),
+            breakpoint_hit: false,
+            memory_view_selected: vec![],
+            memory_view_start: 0x0000,
+            memory_view_end: 0x00FF,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct GdbConnection {
+    tx: std::sync::mpsc::Sender<CpuToDebuggerMessage>,
+    rx: std::sync::mpsc::Receiver<DebuggerToCpuMessage>,
 }
 
 #[derive(Debug, Clone)]
@@ -48,14 +73,20 @@ pub enum CpuToDebuggerMessage {
     BreakpointHit,
 }
 
+pub fn start_builtin_debugger() -> Result<Debugger, Box<dyn Error>> {
+    Ok(Debugger {
+        next_action: NextCpuAction::Pause,
+        ..Debugger::default()
+    })
+}
+
 pub fn start_gdbstub(port: u16) -> Result<Debugger, Box<dyn Error>> {
     let (tx1, rx1) = std::sync::mpsc::channel::<CpuToDebuggerMessage>();
     let (tx2, rx2) = std::sync::mpsc::channel::<DebuggerToCpuMessage>();
     let debugger = Debugger {
-        tx: tx1,
-        rx: rx2,
+        gdb_connection: Some(GdbConnection { tx: tx1, rx: rx2 }),
         next_action: NextCpuAction::Pause,
-        breakpoints: HashSet::default(),
+        ..Debugger::default()
     };
     let mut target = Target { tx: tx2, rx: rx1 };
     std::thread::spawn(move || {
@@ -81,51 +112,195 @@ fn wait_for_tcp(port: u16) -> Result<TcpStream, Box<dyn Error>> {
     Ok(stream)
 }
 
-pub fn render_debug_view(ui: &mut imgui::Ui) {
-    ui.window("Hello world")
-        .size([300.0, 100.0], imgui::Condition::FirstUseEver)
-        .build(|| {
-            ui.text("Hello world!");
-            ui.text("This...is...imgui-rs on WGPU!");
-            ui.separator();
-            let mouse_pos = ui.io().mouse_pos;
-            ui.text(format!(
-                "Mouse Position: ({:.1},{:.1})",
-                mouse_pos[0], mouse_pos[1]
-            ));
-        });
+pub fn render_debug_view<M: Memory>(ui: &mut imgui::Ui, cpu: &mut Cpu<M>) {
+    render_debug_view_impl(ui, cpu).expect("builtin debugger ui error");
 }
 
-pub fn handle_debugger<M: Memory>(cpu: &mut Cpu<M>) -> NextCpuAction {
+fn render_debug_view_impl<M: Memory>(
+    ui: &mut imgui::Ui,
+    cpu: &mut Cpu<M>,
+) -> Result<(), Box<dyn Error>> {
+    ui.window("Debugger")
+        .position([1.0, 1.0], imgui::Condition::FirstUseEver)
+        .size([400.0, 300.0], imgui::Condition::FirstUseEver)
+        .size_constraints([400.0, 300.0], [1000.0, 1000.0])
+        .collapsed(true, imgui::Condition::FirstUseEver)
+        .build(|| {
+            let a = cpu.debugger.next_action;
+            let button_width = 64.0;
+            ui.disabled(
+                !(a == NextCpuAction::Pause || a == NextCpuAction::Resume),
+                || {
+                    if ui.button_with_size(
+                        if a == NextCpuAction::Resume {
+                            "Pause"
+                        } else {
+                            "Continue"
+                        },
+                        [button_width, 0.0],
+                    ) {
+                        cpu.debugger.next_action = if a == NextCpuAction::Resume {
+                            NextCpuAction::Pause
+                        } else {
+                            NextCpuAction::Resume
+                        };
+                    }
+                },
+            );
+            ui.same_line();
+            ui.disabled(a != NextCpuAction::Pause, || {
+                if ui.button_with_size("Step", [button_width, 0.0]) {
+                    cpu.debugger.next_action = NextCpuAction::Step;
+                }
+            });
+
+            if ui.collapsing_header("Registers", imgui::TreeNodeFlags::DEFAULT_OPEN) {
+                ui.text(format!("A: 0x{:02X}", cpu.a));
+                ui.text(format!("X: 0x{:02X}", cpu.x));
+                ui.text(format!("Y: 0x{:02X}", cpu.y));
+                ui.text(format!("S: 0x{:02X}", cpu.s));
+                ui.text(format!(
+                    "P: {}{}{}{}{}{}{}{}",
+                    if cpu.p.carry() { 'C' } else { '_' },
+                    if cpu.p.zero() { 'Z' } else { '_' },
+                    if cpu.p.irqb_disable() { 'I' } else { '_' },
+                    if cpu.p.decimal_mode() { 'D' } else { '_' },
+                    '_', // BRK
+                    '_', // unused
+                    if cpu.p.overflow() { 'V' } else { '_' },
+                    if cpu.p.negative() { 'N' } else { '_' },
+                ));
+                ui.text(format!("PC: 0x{:04X}", cpu.pc));
+            }
+
+            if ui.collapsing_header("Memory", imgui::TreeNodeFlags::empty()) {
+                if ui
+                    .input_scalar("start", &mut cpu.debugger.memory_view_start)
+                    .display_format("%04X")
+                    .build()
+                {
+                    cpu.debugger.memory_view_selected = vec![];
+                }
+                if ui
+                    .input_scalar("end", &mut cpu.debugger.memory_view_end)
+                    .display_format("%04X")
+                    .build()
+                {
+                    cpu.debugger.memory_view_selected = vec![];
+                }
+
+                let len = (cpu.debugger.memory_view_end as usize)
+                    .checked_sub(cpu.debugger.memory_view_start as usize)
+                    .map(|x| x + 1)
+                    .unwrap_or_default();
+                if cpu.debugger.memory_view_selected.len() != len {
+                    cpu.debugger.memory_view_selected = vec![false; len];
+                }
+
+                let _t = ui.begin_table_header_with_sizing(
+                    "memory-view",
+                    std::array::from_fn::<_, 17, _>(|i| {
+                        if i == 0 {
+                            let mut col = imgui::TableColumnSetup::new(String::new());
+                            col.init_width_or_weight = 25.0;
+                            col
+                        } else {
+                            let mut col = imgui::TableColumnSetup::new(format!("{:X}", i - 1));
+                            col.init_width_or_weight = 10.0;
+                            col
+                        }
+                    }),
+                    imgui::TableFlags::SIZING_FIXED_FIT
+                        | imgui::TableFlags::NO_HOST_EXTEND_X
+                        | imgui::TableFlags::SCROLL_Y
+                        | imgui::TableFlags::PRECISE_WIDTHS
+                        | imgui::TableFlags::NO_KEEP_COLUMNS_VISIBLE,
+                    [0.0, 0.0],
+                    0.0,
+                );
+
+                ui.table_next_row();
+                let mut cur_row = cpu.debugger.memory_view_start >> 4;
+                ui.table_set_column_index(0);
+                ui.text(format!("{:04X}", cpu.debugger.memory_view_start & !0xF));
+                for addr in cpu.debugger.memory_view_start..=cpu.debugger.memory_view_end {
+                    let row = addr >> 4;
+                    if row != cur_row {
+                        ui.table_next_row();
+                        cur_row += 1;
+
+                        ui.table_set_column_index(0);
+                        ui.text(format!("{:04X}", addr & !0xF));
+                    }
+                    ui.table_set_column_index((addr & 0xF) as usize + 1);
+
+                    let value = cpu.memory.force_read_u8(addr);
+                    let idx = (addr - cpu.debugger.memory_view_start) as usize;
+                    if ui
+                        .selectable_config(format!("{value:02X}"))
+                        .selected(cpu.debugger.memory_view_selected[idx])
+                        .build()
+                    {
+                        // broken
+                    }
+                    if ui.is_item_clicked() {
+                        // workaround for selectable being broken
+                        if cpu.debugger.memory_view_selected[idx] {
+                            if ui.io().key_ctrl {
+                                cpu.debugger.memory_view_selected[idx] = false;
+                            } else {
+                                cpu.debugger.memory_view_selected.fill(false);
+                            }
+                        } else {
+                            if !ui.io().key_ctrl {
+                                cpu.debugger.memory_view_selected.fill(false);
+                            }
+                            cpu.debugger.memory_view_selected[idx] = true;
+                        }
+                    }
+                }
+            }
+
+            if ui.collapsing_header("Breakpoints", imgui::TreeNodeFlags::empty()) {
+                ui.text("TODO");
+            }
+        });
+    Ok(())
+}
+
+pub fn handle_debugger_pre<M: Memory>(cpu: &mut Cpu<M>) -> NextCpuAction {
     if !cpu.run {
         // TODO: what do to when cpu is stopped because of STP?
         return NextCpuAction::Stop;
     }
 
-    if let Some(debugger) = &mut cpu.debugger {
-        match debugger.next_action {
-            NextCpuAction::Resume if debugger.breakpoints.contains(&cpu.pc) => {
-                let _ = debugger.tx.send(CpuToDebuggerMessage::BreakpointHit);
-                debugger.next_action = NextCpuAction::Pause;
+    match cpu.debugger.next_action {
+        NextCpuAction::Resume
+            if !cpu.debugger.breakpoint_hit && cpu.debugger.breakpoints.contains(&cpu.pc) =>
+        {
+            if let Some(gdb_connection) = &mut cpu.debugger.gdb_connection {
+                let _ = gdb_connection.tx.send(CpuToDebuggerMessage::BreakpointHit);
             }
-            NextCpuAction::Step => {
-                let _ = debugger.tx.send(CpuToDebuggerMessage::Stepped);
-                debugger.next_action = NextCpuAction::Pause;
-            }
-            _ => {}
+            cpu.debugger.next_action = NextCpuAction::Pause;
+            cpu.debugger.breakpoint_hit = true;
         }
+        _ => {}
+    }
 
-        while let Ok(m) = debugger.rx.try_recv() {
+    if let Some(gdb_connection) = &mut cpu.debugger.gdb_connection {
+        while let Ok(m) = gdb_connection.rx.try_recv() {
             match m {
                 DebuggerToCpuMessage::ReadRegisters => {
-                    let _ = debugger.tx.send(CpuToDebuggerMessage::Registers(Registers {
-                        a: cpu.a,
-                        x: cpu.x,
-                        y: cpu.y,
-                        s: cpu.s,
-                        p: cpu.p.into_bits() | 0b0010_0000,
-                        pc: cpu.pc,
-                    }));
+                    let _ = gdb_connection
+                        .tx
+                        .send(CpuToDebuggerMessage::Registers(Registers {
+                            a: cpu.a,
+                            x: cpu.x,
+                            y: cpu.y,
+                            s: cpu.s,
+                            p: cpu.p.into_bits() | 0b0010_0000,
+                            pc: cpu.pc,
+                        }));
                 }
                 DebuggerToCpuMessage::WriteRegisters(registers) => {
                     cpu.a = registers.a;
@@ -148,7 +323,7 @@ pub fn handle_debugger<M: Memory>(cpu: &mut Cpu<M>) -> NextCpuAction {
                         };
                         data.push(cpu.memory.force_read_u8(target));
                     }
-                    let _ = debugger
+                    let _ = gdb_connection
                         .tx
                         .send(CpuToDebuggerMessage::Memory(data.into_boxed_slice()));
                 }
@@ -166,23 +341,41 @@ pub fn handle_debugger<M: Memory>(cpu: &mut Cpu<M>) -> NextCpuAction {
                     }
                 }
                 DebuggerToCpuMessage::SetNextAction(next_action) => {
-                    debugger.next_action = next_action;
+                    cpu.debugger.next_action = next_action;
                     if next_action == NextCpuAction::Stop {
-                        let _ = debugger.tx.send(CpuToDebuggerMessage::Stopped);
+                        let _ = gdb_connection.tx.send(CpuToDebuggerMessage::Stopped);
                     }
                 }
                 DebuggerToCpuMessage::AddBreakpoint(address) => {
-                    debugger.breakpoints.insert(address);
+                    cpu.debugger.breakpoints.insert(address);
                 }
                 DebuggerToCpuMessage::RemoveBreakpoint(address) => {
-                    debugger.breakpoints.remove(&address);
+                    cpu.debugger.breakpoints.remove(&address);
                 }
             }
         }
+    }
 
-        debugger.next_action
-    } else {
-        NextCpuAction::Resume
+    cpu.debugger.next_action
+}
+
+pub fn handle_debugger_post<M: Memory>(cpu: &mut Cpu<M>) {
+    if !cpu.run {
+        return;
+    }
+
+    match cpu.debugger.next_action {
+        NextCpuAction::Resume => {
+            cpu.debugger.breakpoint_hit = false;
+        }
+        NextCpuAction::Step => {
+            if let Some(gdb_connection) = &mut cpu.debugger.gdb_connection {
+                let _ = gdb_connection.tx.send(CpuToDebuggerMessage::Stepped);
+            }
+            cpu.debugger.next_action = NextCpuAction::Pause;
+            cpu.debugger.breakpoint_hit = false;
+        }
+        _ => {}
     }
 }
 
@@ -314,7 +507,7 @@ impl gdbstub::target::ext::base::singlethread::SingleThreadBase for Target {
                 FatalError::UnexpectedMessage,
             ));
         };
-        regs.clone_from(&cpu_regs);
+        *regs = cpu_regs;
         Ok(())
     }
 
