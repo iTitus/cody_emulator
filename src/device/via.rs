@@ -43,11 +43,6 @@ impl Via {
     fn read_iora(&mut self) -> u8 {
         let ddr = self.registers[VIA_DDRA as usize];
         let ior = self.registers[VIA_IORA as usize];
-        // TODO: only works for cody right now
-        assert_eq!(
-            ddr, 0x7,
-            "when reading IORA only DDRA = 0x7 is supported, but was {ddr:#x}"
-        );
         let output = ior & ddr;
         self.key_state.borrow().state[output as usize] | output
     }
@@ -235,9 +230,15 @@ pub enum CodyKeyCode {
     Joystick2Fire = 39,
 }
 
-#[derive(Debug, Copy, Clone, Default)]
+#[derive(Debug, Copy, Clone)]
 pub struct KeyState {
-    state: [u8; 8],
+    state: [u8; 256],
+}
+
+impl Default for KeyState {
+    fn default() -> Self {
+        Self { state: [0; 256] }
+    }
 }
 
 impl KeyState {
