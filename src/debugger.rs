@@ -153,6 +153,11 @@ fn render_debug_view_impl<M: Memory>(
                     cpu.debugger.next_action = NextCpuAction::Step;
                 }
             });
+            ui.same_line();
+            ui.text_disabled("(?)");
+            if ui.is_item_hovered() {
+                ui.tooltip_text("Double-click to edit, <Return> to confirm");
+            }
 
             if ui.collapsing_header("Registers", imgui::TreeNodeFlags::DEFAULT_OPEN) {
                 fn editable_register<T: imgui::internal::DataTypeKind>(
@@ -178,6 +183,9 @@ fn render_debug_view_impl<M: Memory>(
                             .build()
                         {
                             *value = local_value;
+                            ui.close_current_popup();
+                        }
+                        if ui.is_key_pressed(imgui::Key::Escape) {
                             ui.close_current_popup();
                         }
                     });
@@ -235,6 +243,9 @@ fn render_debug_view_impl<M: Memory>(
                         }
                         if sync {
                             cpu.p = Status::from_bits(local_p | 0b0011_0000);
+                        }
+                        if ui.is_key_pressed(imgui::Key::Escape) {
+                            ui.close_current_popup();
                         }
                     });
                 }
