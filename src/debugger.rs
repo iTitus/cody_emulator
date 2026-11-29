@@ -353,9 +353,12 @@ fn render_debug_view_impl<M: Memory>(
                             .enter_returns_true(true)
                             .build()
                         {
+                            cpu.memory.force_write_u8(addr, value);
                             ui.close_current_popup();
                         }
-                        cpu.memory.force_write_u8(addr, value);
+                        if ui.is_key_pressed(imgui::Key::Escape) {
+                            ui.close_current_popup();
+                        }
                     });
                 }
             }
