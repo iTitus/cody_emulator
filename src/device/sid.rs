@@ -386,6 +386,7 @@ mod rodio_output {
     impl Iterator for MonoRbSource {
         type Item = rodio::Sample;
 
+        #[expect(clippy::unnecessary_lazy_evaluations)]
         fn next(&mut self) -> Option<Self::Item> {
             // 0 is the equilibrium value (silence)
             Some(

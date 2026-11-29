@@ -441,6 +441,25 @@ impl<M: Memory> ApplicationHandler for App<M> {
             return;
         };
 
+        #[cfg(feature = "debugger")]
+        if let Some(imgui_state) = &mut state.imgui_state {
+            imgui_state.platform.handle_event(
+                imgui_state.imgui.io_mut(),
+                &state.window,
+                &winit::event::Event::<()>::WindowEvent {
+                    window_id,
+                    event: event.clone(),
+                },
+            );
+            if matches!(
+                event,
+                WindowEvent::KeyboardInput { .. } | WindowEvent::ModifiersChanged { .. }
+            ) && imgui_state.imgui.io().want_capture_keyboard
+            {
+                return;
+            }
+        }
+
         if self.input.process_window_event(&event) {
             let raw_pixels = state.pixels.frame_mut();
             vid::render_pixels(
@@ -494,16 +513,6 @@ impl<M: Memory> ApplicationHandler for App<M> {
 
             #[cfg(not(feature = "debugger"))]
             state.pixels.render().expect("render error");
-        } else {
-            #[cfg(feature = "debugger")]
-            if let Some(imgui_state) = &mut state.imgui_state {
-                let event = winit::event::Event::<()>::WindowEvent { window_id, event };
-                imgui_state.platform.handle_event(
-                    imgui_state.imgui.io_mut(),
-                    &state.window,
-                    &event,
-                );
-            }
         }
 
         if let Some(size) = self.input.window_resized()
@@ -522,15 +531,19 @@ impl<M: Memory> ApplicationHandler for App<M> {
             return;
         };
 
-        self.input.process_device_event(&event);
-
         #[cfg(feature = "debugger")]
         if let Some(imgui_state) = &mut state.imgui_state {
-            let event = winit::event::Event::<()>::DeviceEvent { device_id, event };
-            imgui_state
-                .platform
-                .handle_event(imgui_state.imgui.io_mut(), &state.window, &event);
+            imgui_state.platform.handle_event(
+                imgui_state.imgui.io_mut(),
+                &state.window,
+                &winit::event::Event::<()>::DeviceEvent {
+                    device_id,
+                    event: event.clone(),
+                },
+            );
         }
+
+        self.input.process_device_event(&event);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

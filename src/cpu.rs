@@ -64,7 +64,7 @@ impl<M: Memory> Cpu<M> {
             run: false,
             wai: false,
             cycle: 0,
-            debugger: debugger,
+            debugger,
         };
         cpu.reset();
         cpu

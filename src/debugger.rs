@@ -122,8 +122,8 @@ fn render_debug_view_impl<M: Memory>(
 ) -> Result<(), Box<dyn Error>> {
     ui.window("Debugger")
         .position([1.0, 1.0], imgui::Condition::FirstUseEver)
-        .size([400.0, 300.0], imgui::Condition::FirstUseEver)
-        .size_constraints([400.0, 300.0], [1000.0, 1000.0])
+        .size([375.0, 300.0], imgui::Condition::FirstUseEver)
+        .size_constraints([375.0, 250.0], [1000.0, 1000.0])
         .collapsed(true, imgui::Condition::FirstUseEver)
         .build(|| {
             let a = cpu.debugger.next_action;
@@ -155,34 +155,104 @@ fn render_debug_view_impl<M: Memory>(
             });
 
             if ui.collapsing_header("Registers", imgui::TreeNodeFlags::DEFAULT_OPEN) {
-                ui.text(format!("A: 0x{:02X}", cpu.a));
-                ui.text(format!("X: 0x{:02X}", cpu.x));
-                ui.text(format!("Y: 0x{:02X}", cpu.y));
-                ui.text(format!("S: 0x{:02X}", cpu.s));
-                ui.text(format!(
-                    "P: {}{}{}{}{}{}{}{}",
-                    if cpu.p.carry() { 'C' } else { '_' },
-                    if cpu.p.zero() { 'Z' } else { '_' },
-                    if cpu.p.irqb_disable() { 'I' } else { '_' },
-                    if cpu.p.decimal_mode() { 'D' } else { '_' },
-                    '_', // BRK
-                    '_', // unused
-                    if cpu.p.overflow() { 'V' } else { '_' },
-                    if cpu.p.negative() { 'N' } else { '_' },
-                ));
-                ui.text(format!("PC: 0x{:04X}", cpu.pc));
+                fn editable_register<T: imgui::internal::DataTypeKind>(
+                    ui: &imgui::Ui,
+                    name: &str,
+                    value: &mut T,
+                    value_str: &str,
+                    format: &str,
+                ) {
+                    let _id = ui.push_id(name);
+                    ui.selectable(format!("{name}: {value_str}"));
+                    if ui.is_item_hovered() && ui.is_mouse_double_clicked(imgui::MouseButton::Left)
+                    {
+                        ui.open_popup("edit-reg");
+                    }
+                    let mut local_value = *value;
+                    ui.popup("edit-reg", || {
+                        ui.set_keyboard_focus_here();
+                        if ui
+                            .input_scalar(name, &mut local_value)
+                            .display_format(format)
+                            .enter_returns_true(true)
+                            .build()
+                        {
+                            *value = local_value;
+                            ui.close_current_popup();
+                        }
+                    });
+                }
+
+                let value_str = format!("0x{:02X}", cpu.a);
+                editable_register(ui, "A", &mut cpu.a, &value_str, "%02X");
+
+                let value_str = format!("0x{:02X}", cpu.x);
+                editable_register(ui, "X", &mut cpu.x, &value_str, "%02X");
+
+                let value_str = format!("0x{:02X}", cpu.y);
+                editable_register(ui, "Y", &mut cpu.y, &value_str, "%02X");
+
+                let value_str = format!("0x{:02X}", cpu.s);
+                editable_register(ui, "S", &mut cpu.s, &value_str, "%02X");
+
+                {
+                    let _id = ui.push_id("P");
+                    ui.selectable(format!(
+                        "P: {}{}{}{}{}{}{}{}",
+                        if cpu.p.carry() { 'C' } else { '_' },
+                        if cpu.p.zero() { 'Z' } else { '_' },
+                        if cpu.p.irqb_disable() { 'I' } else { '_' },
+                        if cpu.p.decimal_mode() { 'D' } else { '_' },
+                        '_', // BRK
+                        '_', // unused
+                        if cpu.p.overflow() { 'V' } else { '_' },
+                        if cpu.p.negative() { 'N' } else { '_' },
+                    ));
+                    if ui.is_item_hovered() && ui.is_mouse_double_clicked(imgui::MouseButton::Left)
+                    {
+                        ui.open_popup("edit-reg");
+                    }
+                    ui.popup("edit-reg", || {
+                        let mut local_p: u8 = cpu.p.into_bits() | 0b0011_0000;
+                        let mut sync = false;
+                        if ui.checkbox_flags("C", &mut local_p, 0x01) {
+                            sync = true;
+                        }
+                        if ui.checkbox_flags("Z", &mut local_p, 0x02) {
+                            sync = true;
+                        }
+                        if ui.checkbox_flags("I", &mut local_p, 0x04) {
+                            sync = true;
+                        }
+                        if ui.checkbox_flags("D", &mut local_p, 0x08) {
+                            sync = true;
+                        }
+                        if ui.checkbox_flags("V", &mut local_p, 0x40) {
+                            sync = true;
+                        }
+                        if ui.checkbox_flags("N", &mut local_p, 0x80) {
+                            sync = true;
+                        }
+                        if sync {
+                            cpu.p = Status::from_bits(local_p | 0b0011_0000);
+                        }
+                    });
+                }
+
+                let value_str = format!("0x{:04X}", cpu.pc);
+                editable_register(ui, "PC", &mut cpu.pc, &value_str, "%04X");
             }
 
             if ui.collapsing_header("Memory", imgui::TreeNodeFlags::empty()) {
                 if ui
-                    .input_scalar("start", &mut cpu.debugger.memory_view_start)
+                    .input_scalar("Start", &mut cpu.debugger.memory_view_start)
                     .display_format("%04X")
                     .build()
                 {
                     cpu.debugger.memory_view_selected = vec![];
                 }
                 if ui
-                    .input_scalar("end", &mut cpu.debugger.memory_view_end)
+                    .input_scalar("End", &mut cpu.debugger.memory_view_end)
                     .display_format("%04X")
                     .build()
                 {
@@ -211,11 +281,10 @@ fn render_debug_view_impl<M: Memory>(
                         }
                     }),
                     imgui::TableFlags::SIZING_FIXED_FIT
-                        | imgui::TableFlags::NO_HOST_EXTEND_X
                         | imgui::TableFlags::SCROLL_Y
                         | imgui::TableFlags::PRECISE_WIDTHS
                         | imgui::TableFlags::NO_KEEP_COLUMNS_VISIBLE,
-                    [0.0, 0.0],
+                    [0.0, 17.0 * ui.text_line_height_with_spacing()],
                     0.0,
                 );
 
@@ -224,6 +293,8 @@ fn render_debug_view_impl<M: Memory>(
                 ui.table_set_column_index(0);
                 ui.text(format!("{:04X}", cpu.debugger.memory_view_start & !0xF));
                 for addr in cpu.debugger.memory_view_start..=cpu.debugger.memory_view_end {
+                    let _id = ui.push_id_usize(addr as usize);
+
                     let row = addr >> 4;
                     if row != cur_row {
                         ui.table_next_row();
@@ -243,7 +314,10 @@ fn render_debug_view_impl<M: Memory>(
                     {
                         // broken
                     }
-                    if ui.is_item_clicked() {
+                    if ui.is_item_hovered() && ui.is_mouse_double_clicked(imgui::MouseButton::Left)
+                    {
+                        ui.open_popup("edit-mem");
+                    } else if ui.is_item_clicked() {
                         // workaround for selectable being broken
                         if cpu.debugger.memory_view_selected[idx] {
                             if ui.io().key_ctrl {
@@ -258,11 +332,50 @@ fn render_debug_view_impl<M: Memory>(
                             cpu.debugger.memory_view_selected[idx] = true;
                         }
                     }
+                    ui.popup("edit-mem", || {
+                        ui.set_keyboard_focus_here();
+
+                        let mut value = value;
+                        if ui
+                            .input_scalar(format!("{addr:04X}"), &mut value)
+                            .display_format("%02X")
+                            .enter_returns_true(true)
+                            .build()
+                        {
+                            ui.close_current_popup();
+                        }
+                        cpu.memory.force_write_u8(addr, value);
+                    });
                 }
             }
 
             if ui.collapsing_header("Breakpoints", imgui::TreeNodeFlags::empty()) {
-                ui.text("TODO");
+                let mut new_bp: u16 = 0;
+                if ui
+                    .input_scalar("Add", &mut new_bp)
+                    .display_format("%04X")
+                    .enter_returns_true(true)
+                    .build()
+                {
+                    cpu.debugger.breakpoints.insert(new_bp);
+                }
+                ui.child_window("breakpoint-list")
+                    .size([0.0, 8.0 * ui.text_line_height()])
+                    .always_vertical_scrollbar(true)
+                    .build(|| {
+                        let mut bps: Vec<_> = cpu.debugger.breakpoints.iter().copied().collect();
+                        bps.sort();
+                        for bp in bps {
+                            let _id = ui.push_id_usize(bp as usize);
+                            ui.selectable_config(format!("0x{bp:04X}"))
+                                .flags(imgui::SelectableFlags::ALLOW_ITEM_OVERLAP)
+                                .build();
+                            ui.same_line();
+                            if ui.small_button("Delete") {
+                                cpu.debugger.breakpoints.remove(&bp);
+                            }
+                        }
+                    });
             }
         });
     Ok(())
@@ -298,7 +411,7 @@ pub fn handle_debugger_pre<M: Memory>(cpu: &mut Cpu<M>) -> NextCpuAction {
                             x: cpu.x,
                             y: cpu.y,
                             s: cpu.s,
-                            p: cpu.p.into_bits() | 0b0010_0000,
+                            p: cpu.p.into_bits() | 0b0011_0000,
                             pc: cpu.pc,
                         }));
                 }
@@ -307,7 +420,7 @@ pub fn handle_debugger_pre<M: Memory>(cpu: &mut Cpu<M>) -> NextCpuAction {
                     cpu.x = registers.x;
                     cpu.y = registers.y;
                     cpu.s = registers.s;
-                    cpu.p = Status::from_bits(registers.p | 0b0010_0000);
+                    cpu.p = Status::from_bits(registers.p | 0b0011_0000);
                     cpu.pc = registers.pc;
                 }
                 DebuggerToCpuMessage::ReadMemory {
