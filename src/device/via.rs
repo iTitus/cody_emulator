@@ -44,7 +44,7 @@ impl Via {
         let ddr = self.registers[VIA_DDRA as usize];
         let ior = self.registers[VIA_IORA as usize];
         let output = ior & ddr;
-        self.key_state.borrow().state[output as usize] | output
+        (self.key_state.borrow().state[output as usize] & !ddr) | output
     }
 
     pub fn get_key_state(&self) -> &Rc<RefCell<KeyState>> {

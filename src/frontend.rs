@@ -313,26 +313,43 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
         key_state,
     );
 
-    #[cfg(feature = "debugger")]
+    #[cfg(feature = "gamepad")]
+    let gamepad_state = {
+        info!("Initializing gamepad support");
+        let gilrs = match gilrs::Gilrs::new() {
+            Ok(gilrs) => gilrs,
+            Err(e) => match e {
+                gilrs::Error::NotImplemented(dummy) => {
+                    log::warn!(
+                        "Gamepad support not implemented for the current platform, using dummy"
+                    );
+                    dummy
+                }
+                _ => {
+                    log::error!("Could not initialize gamepad support: {e}");
+                    return Err(e.into());
+                }
+            },
+        };
+        GamepadState {
+            gilrs,
+            gamepad_1: None,
+            gamepad_2: None,
+        }
+    };
+
     let mut app = App {
         state: None,
         cpu,
+        #[cfg(feature = "debugger")]
         builtin_debugger,
         keyboard,
         palette: options.palette,
         fast: options.fast,
         last_frame_start: Instant::now(),
         input: WinitInputHelper::new(),
-    };
-    #[cfg(not(feature = "debugger"))]
-    let mut app = App {
-        state: None,
-        cpu,
-        keyboard,
-        palette: options.palette,
-        fast: options.fast,
-        last_frame_start: Instant::now(),
-        input: WinitInputHelper::new(),
+        #[cfg(feature = "gamepad")]
+        gamepad_state: gamepad_state,
     };
 
     info!("Starting event loop");
@@ -352,6 +369,15 @@ struct App<M> {
     fast: bool,
     last_frame_start: Instant,
     input: WinitInputHelper,
+    #[cfg(feature = "gamepad")]
+    gamepad_state: GamepadState,
+}
+
+#[cfg(feature = "gamepad")]
+pub(crate) struct GamepadState {
+    pub gilrs: gilrs::Gilrs,
+    pub gamepad_1: Option<gilrs::GamepadId>,
+    pub gamepad_2: Option<gilrs::GamepadId>,
 }
 
 #[cfg(feature = "debugger")]
@@ -556,7 +582,27 @@ impl<M: Memory> ApplicationHandler for App<M> {
             return;
         }
 
+        #[cfg(feature = "gamepad")]
+        {
+            while let Some(gilrs::Event { id, event, .. }) = self.gamepad_state.gilrs.next_event() {
+                let pad = self.gamepad_state.gilrs.gamepad(id);
+                if event == gilrs::ev::EventType::Disconnected {
+                    info!("Gamepad {} ({id}) disconnected", pad.name());
+                } else if self.gamepad_state.gamepad_1.is_none() {
+                    info!("Gamepad 1 {} ({id}) connected", pad.name());
+                    self.gamepad_state.gamepad_1 = Some(id);
+                } else if self.gamepad_state.gamepad_2.is_none() {
+                    info!("Gamepad 2 {} ({id}) connected", pad.name());
+                    self.gamepad_state.gamepad_2 = Some(id);
+                }
+            }
+
+            self.gamepad_state.gilrs.inc();
+        }
+
         self.keyboard.update(&self.input);
+        #[cfg(feature = "gamepad")]
+        self.keyboard.update_gamepad(&self.gamepad_state);
 
         let Some(state) = &mut self.state else {
             return;

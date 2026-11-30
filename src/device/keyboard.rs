@@ -32,6 +32,63 @@ impl Keyboard {
         }
     }
 
+    #[cfg(feature = "gamepad")]
+    pub(crate) fn update_gamepad(&mut self, gamepad_state: &crate::frontend::GamepadState) {
+        if let Some(gamepad) = gamepad_state
+            .gamepad_1
+            .map(|id| gamepad_state.gilrs.gamepad(id))
+        {
+            let mut key_state = self.key_state.borrow_mut();
+            key_state.set_pressed(
+                CodyKeyCode::Joystick1Up,
+                gamepad.is_pressed(gilrs::Button::DPadUp),
+            );
+            key_state.set_pressed(
+                CodyKeyCode::Joystick1Down,
+                gamepad.is_pressed(gilrs::Button::DPadDown),
+            );
+            key_state.set_pressed(
+                CodyKeyCode::Joystick1Left,
+                gamepad.is_pressed(gilrs::Button::DPadLeft),
+            );
+            key_state.set_pressed(
+                CodyKeyCode::Joystick1Right,
+                gamepad.is_pressed(gilrs::Button::DPadRight),
+            );
+            key_state.set_pressed(
+                CodyKeyCode::Joystick1Fire,
+                gamepad.is_pressed(gilrs::Button::South),
+            );
+        }
+
+        if let Some(gamepad) = gamepad_state
+            .gamepad_2
+            .map(|id| gamepad_state.gilrs.gamepad(id))
+        {
+            let mut key_state = self.key_state.borrow_mut();
+            key_state.set_pressed(
+                CodyKeyCode::Joystick2Up,
+                gamepad.is_pressed(gilrs::Button::DPadUp),
+            );
+            key_state.set_pressed(
+                CodyKeyCode::Joystick2Down,
+                gamepad.is_pressed(gilrs::Button::DPadDown),
+            );
+            key_state.set_pressed(
+                CodyKeyCode::Joystick2Left,
+                gamepad.is_pressed(gilrs::Button::DPadLeft),
+            );
+            key_state.set_pressed(
+                CodyKeyCode::Joystick2Right,
+                gamepad.is_pressed(gilrs::Button::DPadRight),
+            );
+            key_state.set_pressed(
+                CodyKeyCode::Joystick2Fire,
+                gamepad.is_pressed(gilrs::Button::South),
+            );
+        }
+    }
+
     fn update_physical(&self, input: &WinitInputHelper) {
         const MAPPING: [(KeyCode, CodyKeyCode); 43] = [
             (KeyCode::KeyQ, CodyKeyCode::KeyQ),
