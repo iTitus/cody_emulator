@@ -349,7 +349,7 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
         last_frame_start: Instant::now(),
         input: WinitInputHelper::new(),
         #[cfg(feature = "gamepad")]
-        gamepad_state: gamepad_state,
+        gamepad_state,
     };
 
     info!("Starting event loop");
