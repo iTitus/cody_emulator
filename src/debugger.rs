@@ -9,6 +9,7 @@ use log::info;
 
 use crate::{
     cpu::{Cpu, Status},
+    frontend::EmulatorState,
     memory::Memory,
 };
 
@@ -21,30 +22,13 @@ pub enum NextCpuAction {
     Stop,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Debugger {
     gdb_connection: Option<GdbConnection>,
     pub next_action: NextCpuAction,
     pub breakpoints: HashSet<u16>,
     /// True if the cpu just hit a breakpoint, used to skip it when the cpu is resumed again.
     pub breakpoint_hit: bool,
-    memory_view_selected: Vec<bool>,
-    memory_view_start: u16,
-    memory_view_end: u16,
-}
-
-impl Default for Debugger {
-    fn default() -> Self {
-        Self {
-            gdb_connection: None,
-            next_action: NextCpuAction::default(),
-            breakpoints: HashSet::default(),
-            breakpoint_hit: false,
-            memory_view_selected: vec![],
-            memory_view_start: 0x0000,
-            memory_view_end: 0x00FF,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -112,13 +96,55 @@ fn wait_for_tcp(port: u16) -> Result<TcpStream, Box<dyn Error>> {
     Ok(stream)
 }
 
-pub fn render_debug_view<M: Memory>(ui: &mut imgui::Ui, cpu: &mut Cpu<M>) {
-    render_debug_view_impl(ui, cpu).expect("builtin debugger ui error");
+#[derive(Debug)]
+pub(crate) struct DebuggerUiState {
+    memory_view_selected: Vec<bool>,
+    memory_view_start: u16,
+    memory_view_end: u16,
+    character_view_index: u8,
+    character_view_pos: [u8; 2],
+    sprite_view_index: u8,
+    sprite_view_pos: [u8; 2],
+    character_texture_id: imgui::TextureId,
+    sprite_texture_id: imgui::TextureId,
+}
+
+impl DebuggerUiState {
+    pub fn new(
+        character_texture_id: imgui::TextureId,
+        sprite_texture_id: imgui::TextureId,
+    ) -> Self {
+        Self {
+            memory_view_selected: vec![],
+            memory_view_start: 0x0000,
+            memory_view_end: 0x00FF,
+            character_view_index: 0,
+            character_view_pos: [0; 2],
+            sprite_view_index: 0,
+            sprite_view_pos: [0; 2],
+            character_texture_id,
+            sprite_texture_id,
+        }
+    }
+}
+
+pub(crate) fn render_debug_view<M: Memory>(
+    ui: &mut imgui::Ui,
+    renderer: &mut imgui_wgpu::Renderer,
+    pixels: &mut pixels::Pixels<'static>,
+    emulator_state: &mut EmulatorState<M>,
+    state: &mut DebuggerUiState,
+) {
+    render_debug_view_impl(ui, renderer, pixels, emulator_state, state)
+        .expect("builtin debugger ui error");
 }
 
 fn render_debug_view_impl<M: Memory>(
     ui: &mut imgui::Ui,
-    cpu: &mut Cpu<M>,
+    renderer: &mut imgui_wgpu::Renderer,
+    pixels: &mut pixels::Pixels<'static>,
+    emulator_state: &mut EmulatorState<M>,
+    state: &mut DebuggerUiState,
 ) -> Result<(), Box<dyn Error>> {
     ui.window("Debugger")
         .position([1.0, 1.0], imgui::Condition::FirstUseEver)
@@ -126,6 +152,7 @@ fn render_debug_view_impl<M: Memory>(
         .size_constraints([375.0, 250.0], [1000.0, 1000.0])
         .collapsed(true, imgui::Condition::FirstUseEver)
         .build(|| {
+            let cpu = &mut emulator_state.cpu;
             let a = cpu.debugger.next_action;
             let button_width = 64.0;
             ui.disabled(
@@ -256,30 +283,30 @@ fn render_debug_view_impl<M: Memory>(
 
             if ui.collapsing_header("Memory", imgui::TreeNodeFlags::empty()) {
                 if ui
-                    .input_scalar("Start", &mut cpu.debugger.memory_view_start)
+                    .input_scalar("Start", &mut state.memory_view_start)
                     .display_format("%04X")
                     .build()
                 {
-                    cpu.debugger.memory_view_selected = vec![];
+                    state.memory_view_selected = vec![];
                 }
                 if ui
-                    .input_scalar("End", &mut cpu.debugger.memory_view_end)
+                    .input_scalar("End", &mut state.memory_view_end)
                     .display_format("%04X")
                     .build()
                 {
-                    cpu.debugger.memory_view_selected = vec![];
+                    state.memory_view_selected = vec![];
                 }
 
-                let len = (cpu.debugger.memory_view_end as usize)
-                    .checked_sub(cpu.debugger.memory_view_start as usize)
+                let len = (state.memory_view_end as usize)
+                    .checked_sub(state.memory_view_start as usize)
                     .map(|x| x + 1)
                     .unwrap_or_default();
-                if cpu.debugger.memory_view_selected.len() != len {
-                    cpu.debugger.memory_view_selected = vec![false; len];
+                if state.memory_view_selected.len() != len {
+                    state.memory_view_selected = vec![false; len];
                 }
 
-                let first_mem_line = (cpu.debugger.memory_view_start & !0xF) >> 4;
-                let last_mem_line = (cpu.debugger.memory_view_end & !0xF) >> 4;
+                let first_mem_line = (state.memory_view_start & !0xF) >> 4;
+                let last_mem_line = (state.memory_view_end & !0xF) >> 4;
                 let total_rows = 1 + last_mem_line
                     .checked_sub(first_mem_line)
                     .map(|x| x + 1)
@@ -308,10 +335,10 @@ fn render_debug_view_impl<M: Memory>(
                 );
 
                 ui.table_next_row();
-                let mut cur_row = cpu.debugger.memory_view_start >> 4;
+                let mut cur_row = state.memory_view_start >> 4;
                 ui.table_set_column_index(0);
-                ui.text(format!("{:04X}", cpu.debugger.memory_view_start & !0xF));
-                for addr in cpu.debugger.memory_view_start..=cpu.debugger.memory_view_end {
+                ui.text(format!("{:04X}", state.memory_view_start & !0xF));
+                for addr in state.memory_view_start..=state.memory_view_end {
                     let _id = ui.push_id_usize(addr as usize);
 
                     let row = addr >> 4;
@@ -334,10 +361,10 @@ fn render_debug_view_impl<M: Memory>(
                     };
 
                     let value = cpu.memory.force_read_u8(addr);
-                    let idx = (addr - cpu.debugger.memory_view_start) as usize;
+                    let idx = (addr - state.memory_view_start) as usize;
                     if ui
                         .selectable_config(format!("{value:02X}"))
-                        .selected(cpu.debugger.memory_view_selected[idx])
+                        .selected(state.memory_view_selected[idx])
                         .build()
                     {
                         // broken
@@ -350,17 +377,17 @@ fn render_debug_view_impl<M: Memory>(
                         ui.open_popup("edit-mem");
                     } else if ui.is_item_clicked() {
                         // workaround for selectable being broken
-                        if cpu.debugger.memory_view_selected[idx] {
+                        if state.memory_view_selected[idx] {
                             if ui.io().key_ctrl {
-                                cpu.debugger.memory_view_selected[idx] = false;
+                                state.memory_view_selected[idx] = false;
                             } else {
-                                cpu.debugger.memory_view_selected.fill(false);
+                                state.memory_view_selected.fill(false);
                             }
                         } else {
                             if !ui.io().key_ctrl {
-                                cpu.debugger.memory_view_selected.fill(false);
+                                state.memory_view_selected.fill(false);
                             }
-                            cpu.debugger.memory_view_selected[idx] = true;
+                            state.memory_view_selected[idx] = true;
                         }
                     }
                     ui.popup("edit-mem", || {
@@ -416,6 +443,82 @@ fn render_debug_view_impl<M: Memory>(
                             }
                         }
                     });
+            }
+
+            if ui.collapsing_header("Tile/Sprite Viewer", imgui::TreeNodeFlags::empty()) {
+                let _id = ui.push_id("tile-sprite-viewer");
+                if let Some(_tab_bar) = ui.tab_bar("tab-bar") {
+                    if let Some(_tab) = ui.tab_item("Character") {
+                        let _id = ui.push_id("character");
+
+                        ui.slider_config("Index", 0, 255)
+                            .flags(imgui::SliderFlags::ALWAYS_CLAMP)
+                            .build(&mut state.character_view_index);
+                        ui.slider_config("Screen X", 0, 39)
+                            .flags(imgui::SliderFlags::ALWAYS_CLAMP)
+                            .build(&mut state.character_view_pos[0]);
+                        ui.slider_config("Screen Y", 0, 24)
+                            .flags(imgui::SliderFlags::ALWAYS_CLAMP)
+                            .build(&mut state.character_view_pos[1]);
+
+                        if let Some(texture) = renderer.textures.get(state.character_texture_id) {
+                            let mut data =
+                                vec![0; 4 * texture.width() as usize * texture.height() as usize];
+                            crate::device::vid::render_character(
+                                emulator_state,
+                                state.character_view_index,
+                                state.character_view_pos[0],
+                                state.character_view_pos[1],
+                                bytemuck::cast_slice_mut(&mut data),
+                            );
+                            texture.write(pixels.queue(), &data, texture.width(), texture.height());
+                            imgui::Image::new(
+                                state.character_texture_id,
+                                [
+                                    200.0,
+                                    (texture.height() as f32 / texture.width() as f32) * 200.0,
+                                ],
+                            )
+                            .build(ui);
+                        }
+                    }
+
+                    if let Some(_tab) = ui.tab_item("Sprite") {
+                        let _id = ui.push_id("sprite");
+
+                        ui.slider_config("Index", 0, 7)
+                            .flags(imgui::SliderFlags::ALWAYS_CLAMP)
+                            .build(&mut state.sprite_view_index);
+                        // row effects not implemented yet
+                        /*ui.slider_config("Screen X", 0, 39)
+                            .flags(imgui::SliderFlags::ALWAYS_CLAMP)
+                            .build(&mut state.sprite_view_pos[0]);
+                        ui.slider_config("Screen Y", 0, 24)
+                            .flags(imgui::SliderFlags::ALWAYS_CLAMP)
+                            .build(&mut state.sprite_view_pos[1]);*/
+
+                        if let Some(texture) = renderer.textures.get(state.sprite_texture_id) {
+                            let mut data =
+                                vec![0; 4 * texture.width() as usize * texture.height() as usize];
+                            crate::device::vid::render_sprite(
+                                emulator_state,
+                                state.sprite_view_index,
+                                state.sprite_view_pos[0],
+                                state.sprite_view_pos[1],
+                                bytemuck::cast_slice_mut(&mut data),
+                            );
+                            texture.write(pixels.queue(), &data, texture.width(), texture.height());
+                            imgui::Image::new(
+                                state.sprite_texture_id,
+                                [
+                                    200.0,
+                                    (texture.height() as f32 / texture.width() as f32) * 200.0,
+                                ],
+                            )
+                            .build(ui);
+                        }
+                    }
+                }
             }
         });
     Ok(())

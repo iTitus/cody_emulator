@@ -1,4 +1,4 @@
-use crate::memory::Memory;
+use crate::{frontend::EmulatorState, memory::Memory};
 
 pub const CONTENT_WIDTH: u8 = 160;
 pub const HIRES_WIDTH: u16 = 2 * CONTENT_WIDTH as u16;
@@ -24,6 +24,7 @@ impl Default for Color {
 }
 
 impl Color {
+    pub const TRANSPARENT: Self = Self::argb(0x00000000);
     pub const BLACK: Self = Self::rgb(0x000000);
     pub const WHITE: Self = Self::rgb(0xffffff);
     pub const RED: Self = Self::rgb(0xcc0000);
@@ -87,9 +88,100 @@ impl Color {
             a: 255,
         }
     }
+
+    const fn argb(color: u32) -> Self {
+        Self {
+            r: ((color >> 16) & 0xFF) as u8,
+            g: ((color >> 8) & 0xFF) as u8,
+            b: (color & 0xFF) as u8,
+            a: ((color >> 24) & 0xFF) as u8,
+        }
+    }
 }
 
-pub fn render_pixels<M: Memory>(memory: &mut M, raw_pixels: &mut [Color], palette: &[Color; 16]) {
+/// screen_x & screen_y only used for color effects
+pub(crate) fn render_character<M: Memory>(
+    state: &mut EmulatorState<M>,
+    character_index: u8,
+    screen_x: u8,
+    screen_y: u8,
+    raw_pixels: &mut [Color],
+) {
+    let tile_index = (screen_x % 40) as u16 + 40 * (screen_y % 25) as u16;
+    let color = state.cpu.memory.read_u8(0xD002);
+    let base = state.cpu.memory.read_u8(0xD003);
+    let screen_colors = state.cpu.memory.read_u8(0xD005);
+
+    let color_memory_start = 0xA000u16.wrapping_add(0x400 * (color >> 4) as u16);
+    let character_memory_start = 0xA000u16.wrapping_add(0x800 * (base & 0xF) as u16);
+
+    for y in 0u16..8 {
+        let character_data_row = state
+            .cpu
+            .memory
+            .read_u8(character_memory_start.wrapping_add(8 * character_index as u16 + y));
+        for x in 0u16..4 {
+            let local_colors = state
+                .cpu
+                .memory
+                .read_u8(color_memory_start.wrapping_add(tile_index));
+            let character_data_pixel = (character_data_row >> (2 * (3 - x))) & 0x3;
+            let palette_index = match character_data_pixel {
+                0 => local_colors & 0xF,
+                1 => local_colors >> 4,
+                2 => screen_colors & 0xF,
+                3 => screen_colors >> 4,
+                _ => unreachable!(),
+            };
+            let color = state.palette[palette_index as usize];
+            raw_pixels[2 * x as usize + 8 * y as usize] = color;
+            raw_pixels[2 * x as usize + 8 * y as usize + 1] = color;
+        }
+    }
+}
+
+/// screen_x & screen_y only used for color and effects
+pub(crate) fn render_sprite<M: Memory>(
+    state: &mut EmulatorState<M>,
+    sprite_index: u8,
+    _screen_x: u8,
+    _screen_y: u8,
+    raw_pixels: &mut [Color],
+) {
+    let sprite = state.cpu.memory.read_u8(0xD006);
+    let sprite_common_color = sprite & 0xF;
+    let sprite_bank_start = 0xD080u16.wrapping_add(0x20 * ((sprite >> 4) as u16));
+    let sprite_data_start = sprite_bank_start.wrapping_add(4 * (sprite_index % 8) as u16);
+    let sprite_colors = state.cpu.memory.read_u8(sprite_data_start.wrapping_add(2));
+    let sprite_location = 0xA000u16
+        .wrapping_add(0x40 * state.cpu.memory.read_u8(sprite_data_start.wrapping_add(3)) as u16);
+
+    for y in 0..21 {
+        for x in 0..12 {
+            let sprite_pixel_index = x + 12 * y;
+            let sprite_byte_index = sprite_pixel_index / 4;
+            let sprite_byte_bit_shift = 2 * (3 - (sprite_pixel_index % 4));
+            let sprite_pixel_data = (state
+                .cpu
+                .memory
+                .read_u8(sprite_location.wrapping_add(sprite_byte_index as u16))
+                >> sprite_byte_bit_shift)
+                & 0x3;
+            let color = match sprite_pixel_data {
+                0 => Color::TRANSPARENT,
+                1 => state.palette[(sprite_colors & 0xF) as usize],
+                2 => state.palette[(sprite_colors >> 4) as usize],
+                3 => state.palette[sprite_common_color as usize],
+                _ => unreachable!(),
+            };
+            raw_pixels[2 * x as usize + 24 * y as usize] = color;
+            raw_pixels[2 * x as usize + 24 * y as usize + 1] = color;
+        }
+    }
+}
+
+pub(crate) fn render_pixels<M: Memory>(state: &mut EmulatorState<M>, raw_pixels: &mut [Color]) {
+    let memory = &mut state.cpu.memory;
     let (
         disable_video,
         enable_v_scroll,
@@ -111,7 +203,7 @@ pub fn render_pixels<M: Memory>(memory: &mut M, raw_pixels: &mut [Color], palett
     };
 
     let color = memory.read_u8(0xD002);
-    raw_pixels.fill(palette[(color & 0xF) as usize]); // fill with border color
+    raw_pixels.fill(state.palette[(color & 0xF) as usize]); // fill with border color
     let color_memory_start = 0xA000u16.wrapping_add(0x400 * (color >> 4) as u16);
 
     if disable_video {
@@ -242,7 +334,7 @@ pub fn render_pixels<M: Memory>(memory: &mut M, raw_pixels: &mut [Color], palett
                     palette_index
                 };
 
-                let target_color = palette[palette_index as usize];
+                let target_color = state.palette[palette_index as usize];
                 if hires_mode {
                     let target_pos =
                         (y as usize + border_y) * WIDTH as usize + (x as usize + border_x);

@@ -339,17 +339,21 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
     };
 
     let mut app = App {
-        state: None,
-        cpu,
-        #[cfg(feature = "debugger")]
-        builtin_debugger,
-        keyboard,
-        palette: options.palette,
-        fast: options.fast,
-        last_frame_start: Instant::now(),
-        input: WinitInputHelper::new(),
-        #[cfg(feature = "gamepad")]
-        gamepad_state,
+        render_state: None,
+        emulator_state: EmulatorState {
+            cpu,
+            #[cfg(feature = "debugger")]
+            builtin_debugger,
+            keyboard,
+            palette: options.palette,
+            fast: options.fast,
+        },
+        frontend_state: FrontendState {
+            last_frame_start: Instant::now(),
+            input: WinitInputHelper::new(),
+            #[cfg(feature = "gamepad")]
+            gamepad_state,
+        },
     };
 
     info!("Starting event loop");
@@ -359,18 +363,10 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
-struct App<M> {
-    state: Option<State>,
-    cpu: Cpu<M>,
-    #[cfg(feature = "debugger")]
-    builtin_debugger: bool,
-    keyboard: Keyboard,
-    palette: [Color; 16],
-    fast: bool,
-    last_frame_start: Instant,
-    input: WinitInputHelper,
-    #[cfg(feature = "gamepad")]
-    gamepad_state: GamepadState,
+pub(crate) struct App<M> {
+    render_state: Option<RenderState>,
+    emulator_state: EmulatorState<M>,
+    frontend_state: FrontendState,
 }
 
 #[cfg(feature = "gamepad")]
@@ -382,21 +378,38 @@ pub(crate) struct GamepadState {
 
 #[cfg(feature = "debugger")]
 struct ImguiState {
+    ui_state: crate::debugger::DebuggerUiState,
     platform: imgui_winit_support::WinitPlatform,
     renderer: imgui_wgpu::Renderer,
     imgui: imgui::Context,
 }
 
-struct State {
+struct RenderState {
     pixels: Pixels<'static>,
     window: Arc<Window>,
     #[cfg(feature = "debugger")]
     imgui_state: Option<ImguiState>,
 }
 
+pub(crate) struct EmulatorState<M> {
+    pub cpu: Cpu<M>,
+    #[cfg(feature = "debugger")]
+    builtin_debugger: bool,
+    pub keyboard: Keyboard,
+    pub palette: [Color; 16],
+    pub fast: bool,
+}
+
+struct FrontendState {
+    last_frame_start: Instant,
+    input: WinitInputHelper,
+    #[cfg(feature = "gamepad")]
+    gamepad_state: GamepadState,
+}
+
 impl<M: Memory> ApplicationHandler for App<M> {
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
-        self.input.step();
+        self.frontend_state.input.step();
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -418,7 +431,7 @@ impl<M: Memory> ApplicationHandler for App<M> {
         pixels.set_scaling_mode(ScalingMode::Fill);
 
         #[cfg(feature = "debugger")]
-        if self.builtin_debugger {
+        if self.emulator_state.builtin_debugger {
             let mut imgui = imgui::Context::create();
             imgui.set_ini_filename(None);
             imgui.set_log_filename(None);
@@ -433,24 +446,64 @@ impl<M: Memory> ApplicationHandler for App<M> {
                 texture_format: pixels.surface_texture_format(),
                 ..imgui_wgpu::RendererConfig::new()
             };
-            let renderer = imgui_wgpu::Renderer::new(
+            let mut renderer = imgui_wgpu::Renderer::new(
                 &mut imgui,
                 pixels.device(),
                 pixels.queue(),
                 renderer_config,
             );
 
-            self.state = Some(State {
+            let character_texture = imgui_wgpu::Texture::new(
+                pixels.device(),
+                &renderer,
+                imgui_wgpu::TextureConfig {
+                    size: pixels::wgpu::Extent3d {
+                        width: 8,
+                        height: 8,
+                        ..Default::default()
+                    },
+                    label: Some("debugger-character"),
+                    format: Some(pixels::wgpu::TextureFormat::Rgba8Unorm),
+                    sampler_desc: pixels::wgpu::SamplerDescriptor {
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            );
+
+            let sprite_texture = imgui_wgpu::Texture::new(
+                pixels.device(),
+                &renderer,
+                imgui_wgpu::TextureConfig {
+                    size: pixels::wgpu::Extent3d {
+                        width: 24,
+                        height: 21,
+                        ..Default::default()
+                    },
+                    label: Some("debugger-sprite"),
+                    format: Some(pixels::wgpu::TextureFormat::Rgba8Unorm),
+                    sampler_desc: pixels::wgpu::SamplerDescriptor {
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            );
+
+            self.render_state = Some(RenderState {
                 window,
                 pixels,
                 imgui_state: Some(ImguiState {
+                    ui_state: crate::debugger::DebuggerUiState::new(
+                        renderer.textures.insert(character_texture),
+                        renderer.textures.insert(sprite_texture),
+                    ),
                     platform,
                     renderer,
                     imgui,
                 }),
             });
         } else {
-            self.state = Some(State {
+            self.render_state = Some(RenderState {
                 window,
                 pixels,
                 imgui_state: None,
@@ -458,20 +511,20 @@ impl<M: Memory> ApplicationHandler for App<M> {
         }
         #[cfg(not(feature = "debugger"))]
         {
-            self.state = Some(State { window, pixels });
+            self.state = Some(RenderState { window, pixels });
         }
     }
 
     fn window_event(&mut self, _: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
-        let Some(state) = &mut self.state else {
+        let Some(render_state) = &mut self.render_state else {
             return;
         };
 
         #[cfg(feature = "debugger")]
-        if let Some(imgui_state) = &mut state.imgui_state {
+        if let Some(imgui_state) = &mut render_state.imgui_state {
             imgui_state.platform.handle_event(
                 imgui_state.imgui.io_mut(),
-                &state.window,
+                &render_state.window,
                 &winit::event::Event::<()>::WindowEvent {
                     window_id,
                     event: event.clone(),
@@ -486,21 +539,28 @@ impl<M: Memory> ApplicationHandler for App<M> {
             }
         }
 
-        if self.input.process_window_event(&event) {
-            let raw_pixels = state.pixels.frame_mut();
+        if self.frontend_state.input.process_window_event(&event) {
+            let raw_pixels = render_state.pixels.frame_mut();
             vid::render_pixels(
-                &mut self.cpu.memory,
+                &mut self.emulator_state,
                 bytemuck::cast_slice_mut(raw_pixels),
-                &self.palette,
             );
 
             #[cfg(feature = "debugger")]
-            if let Some(imgui_state) = &mut state.imgui_state {
+            if let Some(imgui_state) = &mut render_state.imgui_state {
                 let ui = imgui_state.imgui.frame();
-                crate::debugger::render_debug_view(ui, &mut self.cpu);
-                imgui_state.platform.prepare_render(ui, &state.window);
+                crate::debugger::render_debug_view(
+                    ui,
+                    &mut imgui_state.renderer,
+                    &mut render_state.pixels,
+                    &mut self.emulator_state,
+                    &mut imgui_state.ui_state,
+                );
+                imgui_state
+                    .platform
+                    .prepare_render(ui, &render_state.window);
                 let draw_data = imgui_state.imgui.render();
-                state
+                render_state
                     .pixels
                     .render_with(|encoder, render_target, ctx| {
                         ctx.scaling_renderer.render(encoder, render_target);
@@ -534,18 +594,18 @@ impl<M: Memory> ApplicationHandler for App<M> {
                     })
                     .expect("render error");
             } else {
-                state.pixels.render().expect("render error");
+                render_state.pixels.render().expect("render error");
             }
 
             #[cfg(not(feature = "debugger"))]
-            state.pixels.render().expect("render error");
+            render_state.pixels.render().expect("render error");
         }
 
-        if let Some(size) = self.input.window_resized()
+        if let Some(size) = self.frontend_state.input.window_resized()
             && size.width > 0
             && size.height > 0
         {
-            state
+            render_state
                 .pixels
                 .resize_surface(size.width, size.height)
                 .expect("framebuffer resized");
@@ -553,7 +613,7 @@ impl<M: Memory> ApplicationHandler for App<M> {
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, device_id: DeviceId, event: DeviceEvent) {
-        let Some(state) = &mut self.state else {
+        let Some(state) = &mut self.render_state else {
             return;
         };
 
@@ -569,42 +629,48 @@ impl<M: Memory> ApplicationHandler for App<M> {
             );
         }
 
-        self.input.process_device_event(&event);
+        self.frontend_state.input.process_device_event(&event);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.input.end_step();
+        self.frontend_state.input.end_step();
 
-        if self.input.close_requested() || self.input.destroyed() {
+        if self.frontend_state.input.close_requested() || self.frontend_state.input.destroyed() {
             // Drop GPU/surface resources while the event loop is still alive.
-            self.state = None;
+            self.render_state = None;
             event_loop.exit();
             return;
         }
 
         #[cfg(feature = "gamepad")]
         {
-            while let Some(gilrs::Event { id, event, .. }) = self.gamepad_state.gilrs.next_event() {
-                let pad = self.gamepad_state.gilrs.gamepad(id);
+            while let Some(gilrs::Event { id, event, .. }) =
+                self.frontend_state.gamepad_state.gilrs.next_event()
+            {
+                let pad = self.frontend_state.gamepad_state.gilrs.gamepad(id);
                 if event == gilrs::ev::EventType::Disconnected {
                     info!("Gamepad {} ({id}) disconnected", pad.name());
-                } else if self.gamepad_state.gamepad_1.is_none() {
+                } else if self.frontend_state.gamepad_state.gamepad_1.is_none() {
                     info!("Gamepad 1 {} ({id}) connected", pad.name());
-                    self.gamepad_state.gamepad_1 = Some(id);
-                } else if self.gamepad_state.gamepad_2.is_none() {
+                    self.frontend_state.gamepad_state.gamepad_1 = Some(id);
+                } else if self.frontend_state.gamepad_state.gamepad_2.is_none() {
                     info!("Gamepad 2 {} ({id}) connected", pad.name());
-                    self.gamepad_state.gamepad_2 = Some(id);
+                    self.frontend_state.gamepad_state.gamepad_2 = Some(id);
                 }
             }
 
-            self.gamepad_state.gilrs.inc();
+            self.frontend_state.gamepad_state.gilrs.inc();
         }
 
-        self.keyboard.update(&self.input);
+        self.emulator_state
+            .keyboard
+            .update(&self.frontend_state.input);
         #[cfg(feature = "gamepad")]
-        self.keyboard.update_gamepad(&self.gamepad_state);
+        self.emulator_state
+            .keyboard
+            .update_gamepad(&self.frontend_state.gamepad_state);
 
-        let Some(state) = &mut self.state else {
+        let Some(state) = &mut self.render_state else {
             return;
         };
 
@@ -615,12 +681,12 @@ impl<M: Memory> ApplicationHandler for App<M> {
 
         let mut total_cycles = 0;
         let mut total_instructions = 0usize;
-        let frame_time = if self.fast {
-            while self.last_frame_start.elapsed() < FRAME_DURATION {
-                let cycles = self.cpu.step_instruction();
-                if !self.cpu.run {
+        let frame_time = if self.emulator_state.fast {
+            while self.frontend_state.last_frame_start.elapsed() < FRAME_DURATION {
+                let cycles = self.emulator_state.cpu.step_instruction();
+                if !self.emulator_state.cpu.run {
                     // exit
-                    self.state = None;
+                    self.render_state = None;
                     event_loop.exit();
                     return;
                 }
@@ -630,18 +696,18 @@ impl<M: Memory> ApplicationHandler for App<M> {
                     total_instructions += 1;
                 }
             }
-            let elapsed = self.last_frame_start.elapsed();
+            let elapsed = self.frontend_state.last_frame_start.elapsed();
 
             #[cfg(feature = "debugger")]
             if let Some(imgui_state) = &mut state.imgui_state {
                 imgui_state.imgui.io_mut().update_delta_time(elapsed);
             }
 
-            self.last_frame_start = Instant::now();
+            self.frontend_state.last_frame_start = Instant::now();
             elapsed
         } else {
             // sleep to get to ~60 fps
-            let elapsed = self.last_frame_start.elapsed();
+            let elapsed = self.frontend_state.last_frame_start.elapsed();
             if elapsed < FRAME_DURATION {
                 sleep(FRAME_DURATION - elapsed);
             }
@@ -653,7 +719,7 @@ impl<M: Memory> ApplicationHandler for App<M> {
             const _: () = assert!(CYCLE_DURATION.as_nanos() > 0);
 
             let now = Instant::now();
-            let realtime_elapsed = now - self.last_frame_start;
+            let realtime_elapsed = now - self.frontend_state.last_frame_start;
 
             #[cfg(feature = "debugger")]
             if let Some(imgui_state) = &mut state.imgui_state {
@@ -663,13 +729,13 @@ impl<M: Memory> ApplicationHandler for App<M> {
                     .update_delta_time(realtime_elapsed);
             }
 
-            self.last_frame_start = now;
+            self.frontend_state.last_frame_start = now;
             let mut catchup = Duration::ZERO;
             while catchup < realtime_elapsed {
-                let cycles = self.cpu.step_instruction();
-                if !self.cpu.run {
+                let cycles = self.emulator_state.cpu.step_instruction();
+                if !self.emulator_state.cpu.run {
                     // exit
-                    self.state = None;
+                    self.render_state = None;
                     event_loop.exit();
                     return;
                 }
