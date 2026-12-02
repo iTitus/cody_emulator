@@ -183,7 +183,7 @@ fn render_debug_view_impl<M: Memory>(
             ui.same_line();
             ui.text_disabled("(?)");
             if ui.is_item_hovered() {
-                ui.tooltip_text("Double-click to edit, <Return> to confirm");
+                ui.tooltip_text("Double-click to edit any value, <Return> to confirm in input fields");
             }
 
             if ui.collapsing_header("Registers", imgui::TreeNodeFlags::DEFAULT_OPEN) {
