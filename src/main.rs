@@ -30,7 +30,7 @@ struct Cli {
     #[arg(long)]
     shared_ram: Option<PathBuf>,
 
-    /// Load the given binary file into the ROM (address 0xE000)
+    /// Load the given binary file into the ROM (address 0xE000), default is CodyBASIC
     #[arg(long)]
     rom: Option<PathBuf>,
 
@@ -139,6 +139,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
 
     let mut memory_map = vec![];
+    let mut rom_written = false;
 
     #[allow(deprecated)]
     if let Some(rom) = &cli.file {
@@ -153,6 +154,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             },
         });
+        rom_written = true;
     }
     if let Some(ram) = &cli.ram {
         memory_map.push(frontend::MemoryMapEntry {
@@ -180,7 +182,19 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 end: None,
             },
         });
+        rom_written = true;
     }
+    if !rom_written {
+        info!("Using codybasic.bin as ROM");
+        memory_map.push(frontend::MemoryMapEntry {
+            source: frontend::DataSource::Bytes(frontend::CODYBASIC.to_vec()),
+            target: frontend::MemoryMapEntryTarget::Target {
+                pos: frontend::ROM_START,
+                end: None,
+            },
+        });
+    }
+
     for cartridge in &cli.cartridge {
         memory_map.push(frontend::MemoryMapEntry {
             source: frontend::DataSource::Path(cartridge.clone()),

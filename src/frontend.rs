@@ -33,6 +33,8 @@ pub const PROPELLER_RAM_START: u16 = RAM_START + RAM_SIZE;
 pub const ROM_START: u16 = RAM_START + RAM_SIZE + PROPELLER_RAM_SIZE;
 pub const FREE_RAM_START: u16 = 0x0200;
 
+pub const CODYBASIC: &[u8] = include_bytes!("codybasic.bin");
+
 #[derive(Debug)]
 pub struct FrontendOptions {
     pub memory_map: Vec<MemoryMapEntry>,
@@ -72,6 +74,29 @@ pub enum DataSource {
         length: Option<usize>,
     },
     NormalizedLineEndings(Box<DataSource>),
+}
+
+impl std::fmt::Display for DataSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DataSource::Path(path) => write!(f, "path {}", path.display())?,
+            DataSource::Bytes(_) => write!(f, "bytes ")?,
+            DataSource::Offset {
+                source,
+                pos,
+                length: None,
+            } => write!(f, "{source} @{pos:03X}")?,
+            DataSource::Offset {
+                source,
+                pos,
+                length: Some(length),
+            } => write!(f, "{source} @0x{pos:032} with length 0x{length:04X}")?,
+            DataSource::NormalizedLineEndings(source) => {
+                write!(f, "{source} with normalized line endings")?
+            }
+        }
+        Ok(())
+    }
 }
 
 impl DataSource {
@@ -153,15 +178,18 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
     }
 
     let mut load_addresses = vec![];
+    let mut cartridge_load_addresses = vec![];
     let mut written_to_reset_vector = false;
     for e in &options.memory_map {
-        info!("Reading data from {:?}", e.source);
+        info!("Reading data from {}", e.source);
         let mut data = e.source.read()?;
         info!("Got {} bytes", data.len());
         assert!(!data.is_empty());
 
+        let mut is_cartridge = false;
         let (start, end) = match &e.target {
             MemoryMapEntryTarget::Cartridge => {
+                is_cartridge = true;
                 info!("Interpreting as cartridge");
                 assert!(data.len() >= 4, "cartridge header must be at least 4 bytes");
                 let cartridge_load_address = u16::from_le_bytes(
@@ -209,9 +237,15 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
         if start <= FREE_RAM_START && end >= FREE_RAM_START {
             // everything before this address is zeropage/stack and should not contain executable code
             load_addresses.push(FREE_RAM_START);
+            if is_cartridge {
+                cartridge_load_addresses.push(FREE_RAM_START);
+            }
         } else if (FREE_RAM_START..cpu::NMI_VECTOR).contains(&start) {
             // the vectors at the end of memory should not contain executable code
             load_addresses.push(start);
+            if is_cartridge {
+                cartridge_load_addresses.push(start);
+            }
         }
 
         for (target_address, value) in (start..=end).zip(data) {
@@ -223,14 +257,21 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
         }
     }
 
-    if options.guess_reset_vector && !written_to_reset_vector && load_addresses.len() == 1 {
-        let load_address = load_addresses[0];
-        info!(
-            "Using load address 0x{load_address:04X} as reset vector, because the reset vector was not written to"
-        );
-        memory.force_write_u16(cpu::RESET_VECTOR, load_address);
+    if options.guess_reset_vector {
+        if !written_to_reset_vector && load_addresses.len() == 1 {
+            let load_address = load_addresses[0];
+            info!(
+                "Using load address 0x{load_address:04X} as reset vector, because the reset vector was not written to"
+            );
+            memory.force_write_u16(cpu::RESET_VECTOR, load_address);
+        } else if cartridge_load_addresses.len() == 1 {
+            let load_address = cartridge_load_addresses[0];
+            info!("Using cartridge load address 0x{load_address:04X} as reset vector");
+            memory.force_write_u16(cpu::RESET_VECTOR, load_address);
+        }
     }
     drop(load_addresses);
+    drop(cartridge_load_addresses);
 
     let via = Via::default();
     let key_state = Rc::clone(via.get_key_state());

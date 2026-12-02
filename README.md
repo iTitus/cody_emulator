@@ -4,6 +4,8 @@ Emulate the [Cody Computer](https://www.codycomputer.org/).
 
 Contains a 65C02 emulator, debugger and a re-implementation of the Cody firmware.
 
+This emulator ships with a copy of CodyBASIC courtesy of fjmilens3 licensed under GPLv3. Source code and binaries can be found at https://github.com/fjmilens3/cody-computer/.
+
 ## Running from source
 ```
 > cargo run --release -- --help
@@ -22,7 +24,7 @@ Options:
       --shared-ram <SHARED_RAM>
           Load the given binary file into the shared RAM (address 0xA000)
       --rom <ROM>
-          Load the given binary file into the ROM (address 0xE000)
+          Load the given binary file into the ROM (address 0xE000), default is CodyBASIC
       --cartridge <CARTRIDGE>
           Load the given binary file as a cartridge, expects the file to have a cartridge header, can be used multiple times
       --nmi-vector <NMI_VECTOR>
@@ -60,7 +62,7 @@ Options:
 ```
 
 ### Examples
-Run Cody BASIC: `cargo run --release -- codybasic.bin`
+Run Cody BASIC: `cargo run --release`
 ![example_basic.png](docs/example_basic.png)
 
 Run Bitmap example: `cargo run --release -- --cartridge codybitmap.bin`
@@ -69,10 +71,10 @@ Run Bitmap example: `cargo run --release -- --cartridge codybitmap.bin`
 Run Codybros example: `cargo run --release -- --cartridge codybros.bin`
 ![example_codybros.png](docs/example_codybros.png)
 
-Run Codylander example from UART: `cargo run --release -- --fix-newlines --uart1-source codylander.bas codybasic.bin`
+Run Codylander example from UART: `cargo run --release -- --fix-newlines --uart1-source codylander.bas`
 ![example_load_basic.png](docs/example_load_basic.png)
 ![example_codylander.png](docs/example_codylander.png)
 
-Run Codycart example from UART: `cargo run --release -- --uart1-source codycart.bin codybasic.bin`
+Run Codycart example from UART: `cargo run --release -- --uart1-source codycart.bin`
 ![example_load_binary.png](docs/example_load_binary.png)
 ![example_codycart.png](docs/example_codycart.png)
