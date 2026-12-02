@@ -80,7 +80,7 @@ impl Color {
         Self::rgb(0xbbbbbb), // light gray
     ];
 
-    const fn rgb(color: u32) -> Self {
+    pub const fn rgb(color: u32) -> Self {
         Self {
             r: ((color >> 16) & 0xFF) as u8,
             g: ((color >> 8) & 0xFF) as u8,
@@ -89,13 +89,39 @@ impl Color {
         }
     }
 
-    const fn argb(color: u32) -> Self {
+    pub const fn argb(color: u32) -> Self {
         Self {
             r: ((color >> 16) & 0xFF) as u8,
             g: ((color >> 8) & 0xFF) as u8,
             b: (color & 0xFF) as u8,
             a: ((color >> 24) & 0xFF) as u8,
         }
+    }
+
+    pub const fn from_floats(color: [f32; 3]) -> Self {
+        Self {
+            r: (color[0] * 255.0) as u8,
+            g: (color[0] * 255.0) as u8,
+            b: (color[0] * 255.0) as u8,
+            a: 255,
+        }
+    }
+
+    pub const fn to_floats(&self) -> [f32; 3] {
+        [
+            self.r as f32 / 255.0,
+            self.g as f32 / 255.0,
+            self.b as f32 / 255.0,
+        ]
+    }
+
+    pub const fn to_floats_with_alpha(&self) -> [f32; 4] {
+        [
+            self.r as f32 / 255.0,
+            self.g as f32 / 255.0,
+            self.b as f32 / 255.0,
+            self.a as f32 / 255.0,
+        ]
     }
 }
 

@@ -105,8 +105,12 @@ pub(crate) struct DebuggerUiState {
     character_view_pos: [u8; 2],
     sprite_view_index: u8,
     sprite_view_pos: [u8; 2],
+    character_view_color_index_overrides: [bool; 2],
+    character_view_color_indices: [u8; 4],
     character_texture_id: imgui::TextureId,
     sprite_texture_id: imgui::TextureId,
+    sprite_view_color_index_overrides: [bool; 2],
+    sprite_view_color_indices: [u8; 3],
 }
 
 impl DebuggerUiState {
@@ -120,10 +124,14 @@ impl DebuggerUiState {
             memory_view_end: 0x00FF,
             character_view_index: 0,
             character_view_pos: [0; 2],
+            character_view_color_index_overrides: [false; 2],
+            character_view_color_indices: [0, 1, 0, 0],
             sprite_view_index: 0,
             sprite_view_pos: [0; 2],
             character_texture_id,
             sprite_texture_id,
+            sprite_view_color_index_overrides: [false; 2],
+            sprite_view_color_indices: [0, 0, 0],
         }
     }
 }
@@ -148,6 +156,7 @@ fn render_debug_view_impl<M: Memory>(
 ) -> Result<(), Box<dyn Error>> {
     ui.window("Debugger")
         .position([1.0, 1.0], imgui::Condition::FirstUseEver)
+        .size_constraints([375.0, 0.0], [1000.0, 1000.0])
         .size([375.0, 300.0], imgui::Condition::FirstUseEver)
         .collapsed(true, imgui::Condition::FirstUseEver)
         .build(|| {
@@ -340,7 +349,8 @@ fn render_debug_view_impl<M: Memory>(
                     imgui::TableFlags::SIZING_FIXED_FIT
                         | imgui::TableFlags::SCROLL_Y
                         | imgui::TableFlags::PRECISE_WIDTHS
-                        | imgui::TableFlags::NO_KEEP_COLUMNS_VISIBLE,
+                        | imgui::TableFlags::NO_KEEP_COLUMNS_VISIBLE
+                        | imgui::TableFlags::NO_HOST_EXTEND_X,
                     [0.0, total_rows as f32 * ui.text_line_height_with_spacing()],
                     0.0,
                 ) {
@@ -465,15 +475,138 @@ fn render_debug_view_impl<M: Memory>(
                     if let Some(_tab) = ui.tab_item("Character") {
                         let _id = ui.push_id("character");
 
+                        ui.disabled(true, || {
+                            ui.checkbox("##toggle-character-index", &mut true);
+                            if ui.is_item_hovered() {
+                                ui.tooltip_text("Character index override enabled");
+                            }
+                        });
+                        ui.same_line();
+                        let [w, _] = ui.content_region_avail();
+                        let full = w * 3.0 / 4.0;
+                        ui.set_next_item_width(full);
                         ui.slider_config("Index", 0, 255)
                             .flags(imgui::SliderFlags::ALWAYS_CLAMP)
                             .build(&mut state.character_view_index);
-                        ui.slider_config("Screen X", 0, 39)
+                        if ui.is_item_hovered() {
+                            ui.tooltip_text("Character index");
+                        }
+
+                        ui.disabled(true, || {
+                            ui.checkbox("##toggle-character-index", &mut true);
+                            if ui.is_item_hovered() {
+                                ui.tooltip_text("Screen position override enabled");
+                            }
+                        });
+                        ui.same_line();
+                        let [w, _] = ui.content_region_avail();
+                        let midpoint = ui.cursor_pos()[0] + w / 2.0;
+                        let half = w * 3.0 / 8.0;
+                        ui.set_next_item_width(half);
+                        ui.slider_config("X", 0, 39)
                             .flags(imgui::SliderFlags::ALWAYS_CLAMP)
                             .build(&mut state.character_view_pos[0]);
-                        ui.slider_config("Screen Y", 0, 24)
+                        if ui.is_item_hovered() {
+                            ui.tooltip_text("Screen X position");
+                        }
+                        ui.same_line_with_pos(midpoint);
+                        ui.set_next_item_width(half);
+                        ui.slider_config("Y", 0, 24)
                             .flags(imgui::SliderFlags::ALWAYS_CLAMP)
                             .build(&mut state.character_view_pos[1]);
+                        if ui.is_item_hovered() {
+                            ui.tooltip_text("Screen Y position");
+                        }
+
+                        ui.checkbox(
+                            "##toggle-local-color-index",
+                            &mut state.character_view_color_index_overrides[0],
+                        );
+                        if ui.is_item_hovered() {
+                            ui.tooltip_text("Local Color index override enabled");
+                        }
+                        ui.same_line();
+                        let [w, _] = ui.content_region_avail();
+                        let midpoint = ui.cursor_pos()[0] + w / 2.0;
+                        let half = w * 3.0 / 8.0;
+                        ui.set_next_item_width(half);
+                        ui.slider_config("C1##local-color-1-slider", 0, 15)
+                            .flags(imgui::SliderFlags::ALWAYS_CLAMP)
+                            .build(&mut state.character_view_color_indices[0]);
+                        if ui.is_item_hovered() {
+                            ui.tooltip(|| {
+                                ui.color_button(
+                                    "local-color-1-tooltip-color",
+                                    emulator_state.palette
+                                        [(state.character_view_color_indices[0] % 16) as usize]
+                                        .to_floats_with_alpha(),
+                                );
+                                ui.same_line();
+                                ui.text("Local Color 1");
+                            });
+                        }
+                        ui.same_line_with_pos(midpoint);
+                        ui.set_next_item_width(half);
+                        ui.slider_config("C2##local-color-2-slider", 0, 15)
+                            .flags(imgui::SliderFlags::ALWAYS_CLAMP)
+                            .build(&mut state.character_view_color_indices[1]);
+                        if ui.is_item_hovered() {
+                            ui.tooltip(|| {
+                                ui.color_button(
+                                    "local-color-2-tooltip-color",
+                                    emulator_state.palette
+                                        [(state.character_view_color_indices[1] % 16) as usize]
+                                        .to_floats_with_alpha(),
+                                );
+                                ui.same_line();
+                                ui.text("Local Color 2");
+                            });
+                        }
+
+                        ui.checkbox(
+                            "##toggle-global-color-index",
+                            &mut state.character_view_color_index_overrides[1],
+                        );
+                        if ui.is_item_hovered() {
+                            ui.tooltip_text("Global Color index override enabled");
+                        }
+                        ui.same_line();
+                        let [w, _] = ui.content_region_avail();
+                        let midpoint = ui.cursor_pos()[0] + w / 2.0;
+                        let half = w * 3.0 / 8.0;
+                        ui.set_next_item_width(half);
+                        ui.slider_config("C3##global-color-1-slider", 0, 15)
+                            .flags(imgui::SliderFlags::ALWAYS_CLAMP)
+                            .build(&mut state.character_view_color_indices[2]);
+                        if ui.is_item_hovered() {
+                            ui.tooltip(|| {
+                                ui.color_button(
+                                    "global-color-1-tooltip-color",
+                                    emulator_state.palette
+                                        [(state.character_view_color_indices[2] % 16) as usize]
+                                        .to_floats_with_alpha(),
+                                );
+                                ui.same_line();
+                                ui.text("Global Color 1");
+                            });
+                        }
+                        ui.same_line_with_pos(midpoint);
+                        ui.set_next_item_width(half);
+                        ui.slider_config("C4##global-color-1-slider", 0, 15)
+                            .flags(imgui::SliderFlags::ALWAYS_CLAMP)
+                            .build(&mut state.character_view_color_indices[3]);
+                        if ui.is_item_hovered() {
+                            ui.tooltip(|| {
+                                ui.color_button(
+                                    "global-color-1-tooltip-color",
+                                    emulator_state.palette
+                                        [(state.character_view_color_indices[3] % 16) as usize]
+                                        .to_floats_with_alpha(),
+                                );
+                                ui.same_line();
+                                ui.text("Global Color 2");
+                            });
+                        }
 
                         if let Some(texture) = renderer.textures.get(state.character_texture_id) {
                             let mut data =
@@ -484,6 +617,18 @@ fn render_debug_view_impl<M: Memory>(
                                     screen_x: Some(state.character_view_pos[0]),
                                     screen_y: Some(state.character_view_pos[1]),
                                     character_index_override: Some(state.character_view_index),
+                                    local_color_1_index_override: state
+                                        .character_view_color_index_overrides[0]
+                                        .then_some(state.character_view_color_indices[0]),
+                                    local_color_2_index_override: state
+                                        .character_view_color_index_overrides[0]
+                                        .then_some(state.character_view_color_indices[1]),
+                                    global_color_1_index_override: state
+                                        .character_view_color_index_overrides[1]
+                                        .then_some(state.character_view_color_indices[2]),
+                                    global_color_2_index_override: state
+                                        .character_view_color_index_overrides[1]
+                                        .then_some(state.character_view_color_indices[3]),
                                     ..Default::default()
                                 },
                                 bytemuck::cast_slice_mut(&mut data),
@@ -503,16 +648,84 @@ fn render_debug_view_impl<M: Memory>(
                     if let Some(_tab) = ui.tab_item("Sprite") {
                         let _id = ui.push_id("sprite");
 
+                        let [w, _] = ui.content_region_avail();
+                        let full = w * 3.0 / 4.0;
+                        ui.set_next_item_width(full);
                         ui.slider_config("Index", 0, 7)
                             .flags(imgui::SliderFlags::ALWAYS_CLAMP)
                             .build(&mut state.sprite_view_index);
-                        // row effects not implemented yet
-                        /*ui.slider_config("Screen X", 0, 39)
+
+                        ui.checkbox(
+                            "##toggle-local-sprite-color-index",
+                            &mut state.sprite_view_color_index_overrides[0],
+                        );
+                        if ui.is_item_hovered() {
+                            ui.tooltip_text("Local Sprite Color index override enabled");
+                        }
+                        ui.same_line();
+                        let [w, _] = ui.content_region_avail();
+                        let midpoint = ui.cursor_pos()[0] + w / 2.0;
+                        let half = w * 3.0 / 8.0;
+                        ui.set_next_item_width(half);
+                        ui.slider_config("C1##local-sprite-color-1-slider", 0, 15)
                             .flags(imgui::SliderFlags::ALWAYS_CLAMP)
-                            .build(&mut state.sprite_view_pos[0]);
-                        ui.slider_config("Screen Y", 0, 24)
+                            .build(&mut state.sprite_view_color_indices[0]);
+                        if ui.is_item_hovered() {
+                            ui.tooltip(|| {
+                                ui.color_button(
+                                    "local-sprite-color-1-tooltip-color",
+                                    emulator_state.palette
+                                        [(state.sprite_view_color_indices[0] % 16) as usize]
+                                        .to_floats_with_alpha(),
+                                );
+                                ui.same_line();
+                                ui.text("Local Sprite Color 1");
+                            });
+                        }
+                        ui.same_line_with_pos(midpoint);
+                        ui.set_next_item_width(half);
+                        ui.slider_config("C2##local-sprite-color-2-slider", 0, 15)
                             .flags(imgui::SliderFlags::ALWAYS_CLAMP)
-                            .build(&mut state.sprite_view_pos[1]);*/
+                            .build(&mut state.sprite_view_color_indices[1]);
+                        if ui.is_item_hovered() {
+                            ui.tooltip(|| {
+                                ui.color_button(
+                                    "local-sprite-color-2-tooltip-color",
+                                    emulator_state.palette
+                                        [(state.sprite_view_color_indices[1] % 16) as usize]
+                                        .to_floats_with_alpha(),
+                                );
+                                ui.same_line();
+                                ui.text("Local Sprite Color 2");
+                            });
+                        }
+
+                        ui.checkbox(
+                            "##toggle-global-sprite-color-index",
+                            &mut state.sprite_view_color_index_overrides[1],
+                        );
+                        if ui.is_item_hovered() {
+                            ui.tooltip_text("Global Sprite Color index override enabled");
+                        }
+                        ui.same_line();
+                        let [w, _] = ui.content_region_avail();
+                        let full = w * 3.0 / 4.0;
+                        ui.set_next_item_width(full);
+                        ui.slider_config("C3##global-sprite-color-slider", 0, 15)
+                            .flags(imgui::SliderFlags::ALWAYS_CLAMP)
+                            .build(&mut state.sprite_view_color_indices[2]);
+                        if ui.is_item_hovered() {
+                            ui.tooltip(|| {
+                                ui.color_button(
+                                    "global-sprite-color-tooltip-color",
+                                    emulator_state.palette
+                                        [(state.sprite_view_color_indices[2] % 16) as usize]
+                                        .to_floats_with_alpha(),
+                                );
+                                ui.same_line();
+                                ui.text("Global Sprite Color");
+                            });
+                        }
 
                         if let Some(texture) = renderer.textures.get(state.sprite_texture_id) {
                             let mut data =
@@ -521,8 +734,18 @@ fn render_debug_view_impl<M: Memory>(
                                 emulator_state,
                                 crate::device::vid::SpriteRenderData {
                                     sprite_index: Some(state.sprite_view_index),
+                                    // row effects not implemented yet
                                     sprite_pos_x_override: Some(state.sprite_view_pos[0]),
                                     sprite_pos_y_override: Some(state.sprite_view_pos[1]),
+                                    sprite_color_1_index_override: state
+                                        .sprite_view_color_index_overrides[0]
+                                        .then_some(state.sprite_view_color_indices[0]),
+                                    sprite_color_2_index_override: state
+                                        .sprite_view_color_index_overrides[0]
+                                        .then_some(state.sprite_view_color_indices[1]),
+                                    sprite_common_color_index_override: state
+                                        .sprite_view_color_index_overrides[1]
+                                        .then_some(state.sprite_view_color_indices[2]),
                                     ..Default::default()
                                 },
                                 bytemuck::cast_slice_mut(&mut data),
