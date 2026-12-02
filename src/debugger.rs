@@ -158,7 +158,6 @@ fn render_debug_view_impl<M: Memory>(
         .position([1.0, 1.0], imgui::Condition::FirstUseEver)
         .size_constraints([375.0, 0.0], [1000.0, 1000.0])
         .size([375.0, 300.0], imgui::Condition::FirstUseEver)
-        .collapsed(true, imgui::Condition::FirstUseEver)
         .build(|| {
             let _id = ui.push_id("debugger");
 
