@@ -99,79 +99,206 @@ impl Color {
     }
 }
 
-/// screen_x & screen_y only used for color effects
+#[derive(Debug, Default, Copy, Clone)]
+pub(crate) struct CharacterRenderData {
+    pub screen_x: Option<u8>,
+    pub screen_y: Option<u8>,
+    pub screen_memory_base_override: Option<u16>,
+    pub character_index_override: Option<u8>,
+    pub character_data_base_address_override: Option<u16>,
+    pub character_data_address_override: Option<u16>,
+    pub color_data_base_address_override: Option<u16>,
+    pub local_color_1_index_override: Option<u8>,
+    pub local_color_2_index_override: Option<u8>,
+    pub global_color_1_index_override: Option<u8>,
+    pub global_color_2_index_override: Option<u8>,
+    pub palette_override: Option<[Color; 16]>,
+    pub local_color_1_override: Option<Color>,
+    pub local_color_2_override: Option<Color>,
+    pub global_color_1_override: Option<Color>,
+    pub global_color_2_override: Option<Color>,
+}
+
 pub(crate) fn render_character<M: Memory>(
     state: &mut EmulatorState<M>,
-    character_index: u8,
-    screen_x: u8,
-    screen_y: u8,
+    render_data: CharacterRenderData,
     raw_pixels: &mut [Color],
 ) {
-    let tile_index = (screen_x % 40) as u16 + 40 * (screen_y % 25) as u16;
     let color = state.cpu.memory.read_u8(0xD002);
     let base = state.cpu.memory.read_u8(0xD003);
     let screen_colors = state.cpu.memory.read_u8(0xD005);
 
-    let color_memory_start = 0xA000u16.wrapping_add(0x400 * (color >> 4) as u16);
-    let character_memory_start = 0xA000u16.wrapping_add(0x800 * (base & 0xF) as u16);
+    let screen_memory_base = render_data
+        .screen_memory_base_override
+        .unwrap_or_else(|| 0xA000u16.wrapping_add(0x400 * (base >> 4) as u16));
+    let character_memory_base = render_data
+        .character_data_base_address_override
+        .unwrap_or_else(|| 0xA000u16.wrapping_add(0x800 * (base & 0xF) as u16));
+    let color_memory_base = render_data
+        .color_data_base_address_override
+        .unwrap_or_else(|| 0xA000u16.wrapping_add(0x400 * (color >> 4) as u16));
 
+    let screen_index = (render_data.screen_x.unwrap_or(0) % 40) as u16
+        + 40 * (render_data.screen_y.unwrap_or(0) % 25) as u16;
+    let character_index = render_data.character_index_override.unwrap_or_else(|| {
+        state
+            .cpu
+            .memory
+            .read_u8(screen_memory_base.wrapping_add(screen_index))
+    });
+    let character_memory_start = render_data
+        .character_data_address_override
+        .unwrap_or_else(|| character_memory_base.wrapping_add(8 * character_index as u16));
+
+    let palette = render_data.palette_override.unwrap_or(state.palette);
+    let local_colors = state
+        .cpu
+        .memory
+        .read_u8(color_memory_base.wrapping_add(screen_index));
+    let local_color_1 = render_data.local_color_1_override.unwrap_or_else(|| {
+        palette[(render_data
+            .local_color_1_index_override
+            .unwrap_or(local_colors)
+            & 0xF) as usize]
+    });
+    let local_color_2 = render_data.local_color_2_override.unwrap_or_else(|| {
+        palette[(render_data
+            .local_color_2_index_override
+            .unwrap_or(local_colors >> 4)
+            & 0xF) as usize]
+    });
+    let global_color_1 = render_data.global_color_1_override.unwrap_or_else(|| {
+        palette[(render_data
+            .global_color_1_index_override
+            .unwrap_or(screen_colors)
+            & 0xF) as usize]
+    });
+
+    let global_color_2 = render_data.global_color_2_override.unwrap_or_else(|| {
+        palette[(render_data
+            .global_color_2_index_override
+            .unwrap_or(screen_colors >> 4)
+            & 0xF) as usize]
+    });
+
+    // TODO: row effects
     for y in 0u16..8 {
         let character_data_row = state
             .cpu
             .memory
-            .read_u8(character_memory_start.wrapping_add(8 * character_index as u16 + y));
+            .read_u8(character_memory_start.wrapping_add(y));
         for x in 0u16..4 {
-            let local_colors = state
-                .cpu
-                .memory
-                .read_u8(color_memory_start.wrapping_add(tile_index));
             let character_data_pixel = (character_data_row >> (2 * (3 - x))) & 0x3;
-            let palette_index = match character_data_pixel {
-                0 => local_colors & 0xF,
-                1 => local_colors >> 4,
-                2 => screen_colors & 0xF,
-                3 => screen_colors >> 4,
+            let color = match character_data_pixel {
+                0 => local_color_1,
+                1 => local_color_2,
+                2 => global_color_1,
+                3 => global_color_2,
                 _ => unreachable!(),
             };
-            let color = state.palette[palette_index as usize];
             raw_pixels[2 * x as usize + 8 * y as usize] = color;
             raw_pixels[2 * x as usize + 8 * y as usize + 1] = color;
         }
     }
 }
 
-/// screen_x & screen_y only used for color and effects
+#[derive(Debug, Default, Copy, Clone)]
+pub(crate) struct SpriteRenderData {
+    pub sprite_index: Option<u8>,
+    pub background_color: Option<Color>,
+    pub background_color_index: Option<u8>,
+    pub sprite_bank_index_override: Option<u8>,
+    pub sprite_bank_start_override: Option<u16>,
+    pub sprite_data_start_override: Option<u16>,
+    pub sprite_pos_x_override: Option<u8>,
+    pub sprite_pos_y_override: Option<u8>,
+    pub sprite_location_override: Option<u16>,
+    pub sprite_common_color_index_override: Option<u8>,
+    pub sprite_color_1_index_override: Option<u8>,
+    pub sprite_color_2_index_override: Option<u8>,
+    pub palette_override: Option<[Color; 16]>,
+    pub sprite_common_color_override: Option<Color>,
+    pub sprite_color_1_override: Option<Color>,
+    pub sprite_color_2_override: Option<Color>,
+}
+
 pub(crate) fn render_sprite<M: Memory>(
     state: &mut EmulatorState<M>,
-    sprite_index: u8,
-    _screen_x: u8,
-    _screen_y: u8,
+    render_data: SpriteRenderData,
     raw_pixels: &mut [Color],
 ) {
     let sprite = state.cpu.memory.read_u8(0xD006);
-    let sprite_common_color = sprite & 0xF;
-    let sprite_bank_start = 0xD080u16.wrapping_add(0x20 * ((sprite >> 4) as u16));
-    let sprite_data_start = sprite_bank_start.wrapping_add(4 * (sprite_index % 8) as u16);
-    let sprite_colors = state.cpu.memory.read_u8(sprite_data_start.wrapping_add(2));
-    let sprite_location = 0xA000u16
-        .wrapping_add(0x40 * state.cpu.memory.read_u8(sprite_data_start.wrapping_add(3)) as u16);
 
-    for y in 0..21 {
-        for x in 0..12 {
+    let palette = render_data.palette_override.unwrap_or(state.palette);
+    let background_color = render_data
+        .background_color
+        .or_else(|| {
+            render_data
+                .background_color_index
+                .map(|i| palette[i as usize])
+        })
+        .unwrap_or(Color::TRANSPARENT);
+    let sprite_common_color = render_data.sprite_common_color_override.unwrap_or_else(|| {
+        palette[(render_data
+            .sprite_common_color_index_override
+            .unwrap_or(sprite)
+            & 0xF) as usize]
+    });
+
+    let sprite_bank_index = render_data
+        .sprite_bank_index_override
+        .unwrap_or(sprite >> 4)
+        & 0xF;
+    let sprite_bank_start = render_data
+        .sprite_bank_start_override
+        .unwrap_or(0xD080u16.wrapping_add(0x20 * sprite_bank_index as u16));
+
+    let sprite_data_start = render_data.sprite_data_start_override.unwrap_or_else(|| {
+        sprite_bank_start.wrapping_add(4 * (render_data.sprite_index.unwrap_or(0) % 8) as u16)
+    });
+    let sprite_pos_x = render_data
+        .sprite_pos_x_override
+        .unwrap_or_else(|| state.cpu.memory.read_u8(sprite_data_start.wrapping_add(0)));
+    let sprite_pos_y = render_data
+        .sprite_pos_y_override
+        .unwrap_or_else(|| state.cpu.memory.read_u8(sprite_data_start.wrapping_add(1)));
+    let sprite_colors = state.cpu.memory.read_u8(sprite_data_start.wrapping_add(2));
+    let sprite_location = render_data.sprite_location_override.unwrap_or_else(|| {
+        0xA000u16
+            .wrapping_add(0x40 * state.cpu.memory.read_u8(sprite_data_start.wrapping_add(3)) as u16)
+    });
+
+    let sprite_color_1 = render_data.sprite_color_1_override.unwrap_or_else(|| {
+        palette[(render_data
+            .sprite_color_1_index_override
+            .unwrap_or(sprite_colors)
+            & 0xF) as usize]
+    });
+    let sprite_color_2 = render_data.sprite_color_2_override.unwrap_or_else(|| {
+        palette[(render_data
+            .sprite_color_2_index_override
+            .unwrap_or(sprite_colors >> 4)
+            & 0xF) as usize]
+    });
+
+    // TODO: row effects
+    let _ = (sprite_pos_x, sprite_pos_y);
+    for y in 0u16..21 {
+        for x in 0u16..12 {
             let sprite_pixel_index = x + 12 * y;
             let sprite_byte_index = sprite_pixel_index / 4;
             let sprite_byte_bit_shift = 2 * (3 - (sprite_pixel_index % 4));
             let sprite_pixel_data = (state
                 .cpu
                 .memory
-                .read_u8(sprite_location.wrapping_add(sprite_byte_index as u16))
+                .read_u8(sprite_location.wrapping_add(sprite_byte_index))
                 >> sprite_byte_bit_shift)
                 & 0x3;
             let color = match sprite_pixel_data {
-                0 => Color::TRANSPARENT,
-                1 => state.palette[(sprite_colors & 0xF) as usize],
-                2 => state.palette[(sprite_colors >> 4) as usize],
-                3 => state.palette[sprite_common_color as usize],
+                0 => background_color,
+                1 => sprite_color_1,
+                2 => sprite_color_2,
+                3 => sprite_common_color,
                 _ => unreachable!(),
             };
             raw_pixels[2 * x as usize + 24 * y as usize] = color;

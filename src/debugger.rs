@@ -480,9 +480,12 @@ fn render_debug_view_impl<M: Memory>(
                                 vec![0; 4 * texture.width() as usize * texture.height() as usize];
                             crate::device::vid::render_character(
                                 emulator_state,
-                                state.character_view_index,
-                                state.character_view_pos[0],
-                                state.character_view_pos[1],
+                                crate::device::vid::CharacterRenderData {
+                                    screen_x: Some(state.character_view_pos[0]),
+                                    screen_y: Some(state.character_view_pos[1]),
+                                    character_index_override: Some(state.character_view_index),
+                                    ..Default::default()
+                                },
                                 bytemuck::cast_slice_mut(&mut data),
                             );
                             texture.write(pixels.queue(), &data, texture.width(), texture.height());
@@ -516,9 +519,12 @@ fn render_debug_view_impl<M: Memory>(
                                 vec![0; 4 * texture.width() as usize * texture.height() as usize];
                             crate::device::vid::render_sprite(
                                 emulator_state,
-                                state.sprite_view_index,
-                                state.sprite_view_pos[0],
-                                state.sprite_view_pos[1],
+                                crate::device::vid::SpriteRenderData {
+                                    sprite_index: Some(state.sprite_view_index),
+                                    sprite_pos_x_override: Some(state.sprite_view_pos[0]),
+                                    sprite_pos_y_override: Some(state.sprite_view_pos[1]),
+                                    ..Default::default()
+                                },
                                 bytemuck::cast_slice_mut(&mut data),
                             );
                             texture.write(pixels.queue(), &data, texture.width(), texture.height());
