@@ -179,6 +179,7 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
 
     let mut load_addresses = vec![];
     let mut cartridge_load_addresses = vec![];
+    let mut ram_load_addresses = vec![];
     let mut written_to_reset_vector = false;
     for e in &options.memory_map {
         info!("Reading data from {}", e.source);
@@ -214,14 +215,20 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
                 data = data[4..len + 4].to_vec();
                 (cartridge_load_address, cartridge_end_address)
             }
-            MemoryMapEntryTarget::Target { pos, end } => (
-                *pos,
-                if let Some(end) = end {
-                    (*end).min((*pos as usize + data.len() - 1) as u16)
+            MemoryMapEntryTarget::Target { pos, end } => {
+                let max_end = (*pos as usize + data.len() - 1) as u16;
+                let end = if let Some(end) = end {
+                    (*end).min(max_end)
                 } else {
-                    (*pos as usize + data.len() - 1) as u16
-                },
-            ),
+                    max_end
+                };
+                if (*pos <= FREE_RAM_START && end >= FREE_RAM_START) || *pos == PROPELLER_RAM_START
+                {
+                    ram_load_addresses.push(*pos);
+                }
+
+                (*pos, end)
+            }
         };
 
         assert!(
@@ -267,6 +274,10 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
         } else if cartridge_load_addresses.len() == 1 {
             let load_address = cartridge_load_addresses[0];
             info!("Using cartridge load address 0x{load_address:04X} as reset vector");
+            memory.force_write_u16(cpu::RESET_VECTOR, load_address);
+        } else if ram_load_addresses.len() == 1 {
+            let load_address: u16 = ram_load_addresses[0];
+            info!("Using ram load address 0x{load_address:04X} as reset vector");
             memory.force_write_u16(cpu::RESET_VECTOR, load_address);
         }
     }
