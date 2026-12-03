@@ -101,16 +101,19 @@ pub(crate) struct DebuggerUiState {
     memory_view_selected: Vec<bool>,
     memory_view_start: u16,
     memory_view_end: u16,
+    character_view_index_override: bool,
     character_view_index: u8,
+    character_view_pos_override: bool,
     character_view_pos: [u8; 2],
-    sprite_view_index: u8,
-    sprite_view_pos: [u8; 2],
     character_view_color_index_overrides: [bool; 2],
     character_view_color_indices: [u8; 4],
     character_texture_id: imgui::TextureId,
-    sprite_texture_id: imgui::TextureId,
+    sprite_view_index: u8,
+    sprite_view_pos_override: bool,
+    sprite_view_pos: [u8; 2],
     sprite_view_color_index_overrides: [bool; 2],
     sprite_view_color_indices: [u8; 3],
+    sprite_texture_id: imgui::TextureId,
 }
 
 impl DebuggerUiState {
@@ -122,16 +125,19 @@ impl DebuggerUiState {
             memory_view_selected: vec![],
             memory_view_start: 0x0000,
             memory_view_end: 0x00FF,
+            character_view_index_override: true,
             character_view_index: 0,
+            character_view_pos_override: true,
             character_view_pos: [0; 2],
             character_view_color_index_overrides: [false; 2],
             character_view_color_indices: [0, 1, 0, 0],
-            sprite_view_index: 0,
-            sprite_view_pos: [0; 2],
             character_texture_id,
-            sprite_texture_id,
+            sprite_view_index: 0,
+            sprite_view_pos_override: false,
+            sprite_view_pos: [0; 2],
             sprite_view_color_index_overrides: [false; 2],
             sprite_view_color_indices: [0, 0, 0],
+            sprite_texture_id,
         }
     }
 }
@@ -203,7 +209,7 @@ fn render_debug_view_impl<M: Memory>(
             if ui.button_with_size("Dump", [button_width, 0.0]) {
                 dump_memory(cpu);
             }
-            if ui.is_item_hovered_with_flags(imgui::ItemHoveredFlags::ALLOW_WHEN_DISABLED) {
+            if ui.is_item_hovered() {
                 ui.tooltip_text("Dump full memory to file");
             }
             ui.same_line();
@@ -491,12 +497,13 @@ fn render_debug_view_impl<M: Memory>(
                     if let Some(_tab) = ui.tab_item("Character") {
                         let _id = ui.push_id("character");
 
-                        ui.disabled(true, || {
-                            ui.checkbox("##toggle-character-index", &mut true);
-                            if ui.is_item_hovered() {
-                                ui.tooltip_text("Character index override enabled");
-                            }
-                        });
+                        ui.checkbox(
+                            "##toggle-character-index",
+                            &mut state.character_view_index_override,
+                        );
+                        if ui.is_item_hovered() {
+                            ui.tooltip_text("Character index override enabled");
+                        }
                         ui.same_line();
                         let [w, _] = ui.content_region_avail();
                         let full = w * 3.0 / 4.0;
@@ -508,12 +515,13 @@ fn render_debug_view_impl<M: Memory>(
                             ui.tooltip_text("Character index");
                         }
 
-                        ui.disabled(true, || {
-                            ui.checkbox("##toggle-character-index", &mut true);
-                            if ui.is_item_hovered() {
-                                ui.tooltip_text("Screen position override enabled");
-                            }
-                        });
+                        ui.checkbox(
+                            "##toggle-screen-pos",
+                            &mut state.character_view_pos_override,
+                        );
+                        if ui.is_item_hovered() {
+                            ui.tooltip_text("Screen position override enabled");
+                        }
                         ui.same_line();
                         let [w, _] = ui.content_region_avail();
                         let midpoint = ui.cursor_pos()[0] + w / 2.0;
@@ -630,9 +638,15 @@ fn render_debug_view_impl<M: Memory>(
                             crate::device::vid::render_character(
                                 emulator_state,
                                 crate::device::vid::CharacterRenderData {
-                                    screen_x: Some(state.character_view_pos[0]),
-                                    screen_y: Some(state.character_view_pos[1]),
-                                    character_index_override: Some(state.character_view_index),
+                                    screen_x: state
+                                        .character_view_pos_override
+                                        .then_some(state.character_view_pos[0]),
+                                    screen_y: state
+                                        .character_view_pos_override
+                                        .then_some(state.character_view_pos[1]),
+                                    character_index_override: state
+                                        .character_view_index_override
+                                        .then_some(state.character_view_index),
                                     local_color_1_index_override: state
                                         .character_view_color_index_overrides[0]
                                         .then_some(state.character_view_color_indices[0]),
@@ -751,8 +765,12 @@ fn render_debug_view_impl<M: Memory>(
                                 crate::device::vid::SpriteRenderData {
                                     sprite_index: Some(state.sprite_view_index),
                                     // row effects not implemented yet
-                                    sprite_pos_x_override: Some(state.sprite_view_pos[0]),
-                                    sprite_pos_y_override: Some(state.sprite_view_pos[1]),
+                                    sprite_pos_x_override: state
+                                        .sprite_view_pos_override
+                                        .then_some(state.sprite_view_pos[0]),
+                                    sprite_pos_y_override: state
+                                        .sprite_view_pos_override
+                                        .then_some(state.sprite_view_pos[1]),
                                     sprite_color_1_index_override: state
                                         .sprite_view_color_index_overrides[0]
                                         .then_some(state.sprite_view_color_indices[0]),
