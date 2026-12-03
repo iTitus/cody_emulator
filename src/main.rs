@@ -73,6 +73,10 @@ struct Cli {
     #[arg(long, default_value_t = false)]
     writable_vectors: bool,
 
+    /// Zero initialize the RAM instead of using random bytes.
+    #[arg(long, default_value_t = false)]
+    zero_initialization: bool,
+
     /// Color palette used for rendering.
     #[arg(long, value_enum, default_value_t)]
     palette: CliPalette,
@@ -144,7 +148,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[allow(deprecated)]
     if let Some(rom) = &cli.file {
         memory_map.push(frontend::MemoryMapEntry {
-            source: frontend::DataSource::Path(rom.clone()),
+            source: frontend::DataSource::File(rom.clone()),
             target: if cli.as_cartridge {
                 frontend::MemoryMapEntryTarget::Cartridge
             } else {
@@ -158,7 +162,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(ram) = &cli.ram {
         memory_map.push(frontend::MemoryMapEntry {
-            source: frontend::DataSource::Path(ram.clone()),
+            source: frontend::DataSource::File(ram.clone()),
             target: frontend::MemoryMapEntryTarget::Target {
                 pos: frontend::FREE_RAM_START,
                 end: None,
@@ -167,7 +171,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(shared_ram) = &cli.shared_ram {
         memory_map.push(frontend::MemoryMapEntry {
-            source: frontend::DataSource::Path(shared_ram.clone()),
+            source: frontend::DataSource::File(shared_ram.clone()),
             target: frontend::MemoryMapEntryTarget::Target {
                 pos: frontend::PROPELLER_RAM_SIZE,
                 end: None,
@@ -176,7 +180,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(rom) = &cli.rom {
         memory_map.push(frontend::MemoryMapEntry {
-            source: frontend::DataSource::Path(rom.clone()),
+            source: frontend::DataSource::File(rom.clone()),
             target: frontend::MemoryMapEntryTarget::Target {
                 pos: frontend::ROM_START,
                 end: None,
@@ -197,7 +201,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for cartridge in &cli.cartridge {
         memory_map.push(frontend::MemoryMapEntry {
-            source: frontend::DataSource::Path(cartridge.clone()),
+            source: frontend::DataSource::File(cartridge.clone()),
             target: frontend::MemoryMapEntryTarget::Cartridge,
         });
     }
@@ -236,7 +240,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     frontend::start(frontend::FrontendOptions {
         memory_map,
         uart1: if let Some(uart1_source) = cli.uart1_source {
-            let data = frontend::DataSource::Path(uart1_source);
+            let data = frontend::DataSource::File(uart1_source);
             Some(if cli.fix_newlines {
                 frontend::DataSource::NormalizedLineEndings(data.into())
             } else {
@@ -263,6 +267,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         guess_reset_vector: true,
+        random_ram: !cli.zero_initialization,
     })?;
     Ok(())
 }

@@ -48,6 +48,8 @@ pub struct FrontendOptions {
     pub debugger: Option<DebuggerType>,
     /// Try to guess reset vector based on memory map
     pub guess_reset_vector: bool,
+    /// Initialize RAM with random bytes
+    pub random_ram: bool,
 }
 
 #[derive(Debug)]
@@ -66,7 +68,7 @@ pub struct MemoryMapEntry {
 
 #[derive(Debug)]
 pub enum DataSource {
-    Path(PathBuf),
+    File(PathBuf),
     Bytes(Vec<u8>),
     Offset {
         source: Box<DataSource>,
@@ -79,8 +81,8 @@ pub enum DataSource {
 impl std::fmt::Display for DataSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DataSource::Path(path) => write!(f, "path {}", path.display())?,
-            DataSource::Bytes(_) => write!(f, "bytes ")?,
+            DataSource::File(path) => write!(f, "file {}", path.display())?,
+            DataSource::Bytes(_) => write!(f, "bytes")?,
             DataSource::Offset {
                 source,
                 pos,
@@ -102,7 +104,7 @@ impl std::fmt::Display for DataSource {
 impl DataSource {
     fn read(&self) -> std::io::Result<Vec<u8>> {
         match self {
-            DataSource::Path(path) => std::fs::read(path),
+            DataSource::File(path) => std::fs::read(path),
             DataSource::Bytes(bytes) => Ok(bytes.clone()),
             DataSource::Offset {
                 source,
@@ -161,7 +163,12 @@ pub enum MemoryMapEntryTarget {
 pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>> {
     let mut memory = MappedMemory::new();
     {
-        let ram = Contiguous::new_ram(RAM_SIZE);
+        let mut ram = Contiguous::new_ram(RAM_SIZE);
+        if options.random_ram {
+            info!("Filling RAM with random bytes");
+            rand::fill(&mut ram.memory);
+        }
+
         let propeller_ram = Contiguous::new_ram(PROPELLER_RAM_SIZE);
         let rom = Contiguous::new_rom(ROM_SIZE);
         memory.add_memory(RAM_START, PROPELLER_RAM_START - 1, ram);
@@ -182,16 +189,21 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
     let mut ram_load_addresses = vec![];
     let mut written_to_reset_vector = false;
     for e in &options.memory_map {
-        info!("Reading data from {}", e.source);
-        let mut data = e.source.read()?;
-        info!("Got {} bytes", data.len());
+        let mut data = match e.source.read() {
+            Ok(data) => data,
+            Err(err) => {
+                info!("Error while reading data from {}: {err}", e.source);
+                return Err(err.into());
+            }
+        };
+        info!("Got {} bytes from {}", data.len(), e.source);
         assert!(!data.is_empty());
 
         let mut is_cartridge = false;
         let (start, end) = match &e.target {
             MemoryMapEntryTarget::Cartridge => {
                 is_cartridge = true;
-                info!("Interpreting as cartridge");
+                info!("Interpreting as cartridge (first four bytes are header)");
                 assert!(data.len() >= 4, "cartridge header must be at least 4 bytes");
                 let cartridge_load_address = u16::from_le_bytes(
                     data[0..2]
