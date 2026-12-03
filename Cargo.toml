@@ -3,7 +3,7 @@ name = "cody_emulator"
 version = "0.1.0"
 authors = ["iTitus"]
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 repository = "https://github.com/iTitus/cody_emulator"
 license = "MIT"
 default-run = "cody_emulator"
@@ -35,6 +35,7 @@ gdbstub = { version = "0.7", optional = true }
 imgui = { version = "0.12", features = ["tables-api"], optional = true }
 imgui-winit-support = { version = "0.13", optional = true }
 imgui-wgpu = { version = "0.28.0", optional = true }
+rfd = "0.18" # rusty file dialogs
 
 # graphics / windowing / input
 bytemuck = { version = "1.25", features = ["derive"] }

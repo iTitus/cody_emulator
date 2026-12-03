@@ -5,7 +5,7 @@ use std::{
     num::NonZeroUsize,
 };
 
-use log::info;
+use log::{info, warn};
 
 use crate::{
     cpu::{Cpu, Status},
@@ -183,12 +183,29 @@ fn render_debug_view_impl<M: Memory>(
                     }
                 },
             );
+            if ui.is_item_hovered_with_flags(imgui::ItemHoveredFlags::ALLOW_WHEN_DISABLED) {
+                ui.tooltip_text(if a == NextCpuAction::Resume {
+                    "Pause execution"
+                } else {
+                    "Continue execution"
+                });
+            }
             ui.same_line();
             ui.disabled(a != NextCpuAction::Pause, || {
                 if ui.button_with_size("Step", [button_width, 0.0]) {
                     cpu.debugger.next_action = NextCpuAction::Step;
                 }
             });
+            if ui.is_item_hovered_with_flags(imgui::ItemHoveredFlags::ALLOW_WHEN_DISABLED) {
+                ui.tooltip_text("Step one instruction");
+            }
+            ui.same_line();
+            if ui.button_with_size("Dump", [button_width, 0.0]) {
+                dump_memory(cpu);
+            }
+            if ui.is_item_hovered_with_flags(imgui::ItemHoveredFlags::ALLOW_WHEN_DISABLED) {
+                ui.tooltip_text("Dump full memory to file");
+            }
             ui.same_line();
             ui.text_disabled("(?)");
             if ui.is_item_hovered() {
@@ -764,6 +781,43 @@ fn render_debug_view_impl<M: Memory>(
             }
         });
     Ok(())
+}
+
+fn dump_memory<M: Memory>(cpu: &mut Cpu<M>) {
+    let mut memory = vec![0; 0x10000];
+    for addr in 0..=0xFFFF {
+        memory[addr as usize] = cpu.memory.force_read_u8(addr);
+    }
+
+    std::thread::spawn(move || {
+        if let Some(target) = rfd::FileDialog::new()
+            .set_title("Dump Cody Memory")
+            .set_file_name("cody.bin")
+            .add_filter("binary", &["bin"])
+            .save_file()
+            && target.file_name().is_some()
+        {
+            let tmp_file = std::mem::DropGuard::new(target.with_added_extension("tmp"), |p| {
+                if let Err(e) = std::fs::remove_file(&p) {
+                    warn!("Could not delete temp file {}: {e}", p.display());
+                }
+            });
+            match std::fs::write(&*tmp_file, memory) {
+                Ok(_) => match std::fs::rename(&*tmp_file, &target) {
+                    Ok(_) => {
+                        std::mem::DropGuard::dismiss(tmp_file);
+                        info!("Successfully dumped memory to {}", target.display());
+                    }
+                    Err(e) => {
+                        warn!("Could not write memory to {}: {e}", target.display());
+                    }
+                },
+                Err(e) => {
+                    warn!("Could not write memory to {}: {e}", tmp_file.display());
+                }
+            }
+        }
+    });
 }
 
 pub fn handle_debugger_pre<M: Memory>(cpu: &mut Cpu<M>) -> NextCpuAction {
