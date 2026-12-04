@@ -36,7 +36,7 @@ impl Keyboard {
     pub(crate) fn update_gamepad(&mut self, gamepad_state: &crate::frontend::GamepadState) {
         if let Some(gamepad) = gamepad_state
             .gamepad_1
-            .map(|id| gamepad_state.gilrs.gamepad(id))
+            .and_then(|id| gamepad_state.gilrs.connected_gamepad(id))
         {
             let mut key_state = self.key_state.borrow_mut();
             key_state.set_pressed(
@@ -63,7 +63,7 @@ impl Keyboard {
 
         if let Some(gamepad) = gamepad_state
             .gamepad_2
-            .map(|id| gamepad_state.gilrs.gamepad(id))
+            .and_then(|id| gamepad_state.gilrs.connected_gamepad(id))
         {
             let mut key_state = self.key_state.borrow_mut();
             key_state.set_pressed(
