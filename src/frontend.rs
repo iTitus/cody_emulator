@@ -304,6 +304,7 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
     let sid = if options.no_sound {
         Sid::new_without_output()
     } else {
+        info!("Initializing sound");
         match Sid::new_with_output(options.dc_blocker_parameter.map(|p| p as rodio::Sample)) {
             Ok(sid) => sid,
             Err(e) => {
