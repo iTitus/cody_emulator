@@ -308,7 +308,7 @@ pub fn start(options: FrontendOptions) -> Result<(), Box<dyn std::error::Error>>
             Ok(sid) => sid,
             Err(e) => {
                 log::error!("Error initializing sound: {e}");
-                return Err(e.into());
+                return Err(e);
             }
         }
     };
