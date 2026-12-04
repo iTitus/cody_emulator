@@ -14,12 +14,12 @@ struct Cli {
     file: Option<PathBuf>,
 
     /// DEPRECATED (use --cartridge instead): Load the binary file as a cartridge, expects the file to have a cartridge header
-    #[arg(long, default_value_t = false)]
+    #[arg(requires = "file", long, default_value_t = false)]
     #[deprecated = "use --cartridge instead"]
     as_cartridge: bool,
 
     /// Change the load address of the binary file, default is 0xE000
-    #[arg(long, value_parser=maybe_hex::<u16>)]
+    #[arg(requires = "file", long, value_parser=maybe_hex::<u16>)]
     load_address: Option<u16>,
 
     /// Load the given binary file into the RAM (address 0x0200)
@@ -51,14 +51,29 @@ struct Cli {
     irq_vector: Option<u16>,
 
     /// Path of file used to fill the UART1 receive buffer with bytes
-    #[arg(long)]
+    #[arg(group = "uart1-source-group", long)]
     uart1_source: Option<PathBuf>,
 
-    /// This option will normalize newlines when reading text data for the UART (always use with BASIC code!).
+    /// This option will normalize newlines when reading text data for the UART.
+    /// By default this is automatically detected from the file extension of the UART source path.
     ///
-    /// Use this when your input text file might have CRLF-style line endings or to make sure it works for CodyBASIC's LOAD 1,0 command.
-    #[arg(long, default_value_t = false)]
+    /// Use this when your input text file might have CRLF-style line endings or is missing the corrent amount of newlines at the end to make sure it works for CodyBASIC's LOAD 1,0 command.
+    #[arg(
+        requires = "uart1_source",
+        conflicts_with = "dont_fix_newlines",
+        long,
+        default_value_t = false
+    )]
     fix_newlines: bool,
+
+    /// This option will pass UART data through as-is.
+    #[arg(
+        requires = "uart1_source",
+        conflicts_with = "fix_newlines",
+        long,
+        default_value_t = false
+    )]
+    dont_fix_newlines: bool,
 
     /// Emulate the keyboard by physically mapping the cody keyboard, without respecting the host's layout.
     /// In physical mode the second joystick is bound to the numpad.
@@ -86,7 +101,7 @@ struct Cli {
     no_sound: bool,
 
     /// DC Blocker (Audio Filter) P parameter.
-    #[arg(long, default_value_t = 0.995)]
+    #[arg(conflicts_with = "no_sound", long, default_value_t = 0.995)]
     dc_blocker_parameter: f64,
 
     /// Start the given debugger and pause the cpu.
@@ -94,7 +109,7 @@ struct Cli {
     debugger: CliDebuggerType,
 
     /// Set the TCP port for the gdbstub.
-    #[arg(long, default_value_t = 9001)]
+    #[arg(requires = "debugger", long, default_value_t = 9001)]
     gdb_port: u16,
 
     /// Each time this option is added increases the default logging level
@@ -240,8 +255,22 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     frontend::start(frontend::FrontendOptions {
         memory_map,
         uart1: if let Some(uart1_source) = cli.uart1_source {
+            let fix_newlines = match (cli.fix_newlines, cli.dont_fix_newlines) {
+                (true, true) => unreachable!(),
+                (false, false) => {
+                    if let Some(ext) = uart1_source.extension()
+                        && (ext.eq_ignore_ascii_case("bas") || ext.eq_ignore_ascii_case("txt"))
+                    {
+                        true
+                    } else {
+                        false
+                    }
+                }
+                (true, _) => true,
+                (_, true) => false,
+            };
             let data = frontend::DataSource::File(uart1_source);
-            Some(if cli.fix_newlines {
+            Some(if fix_newlines {
                 frontend::DataSource::NormalizedLineEndings(data.into())
             } else {
                 data

@@ -36,13 +36,17 @@ Options:
       --uart1-source <UART1_SOURCE>
           Path of file used to fill the UART1 receive buffer with bytes
       --fix-newlines
-          This option will normalize newlines when reading text data for the UART (always use with BASIC code!)
+          This option will normalize newlines when reading text data for the UART. By default this is automatically detected from the file extension of the UART source path
+      --dont-fix-newlines
+          This option will pass UART data through as-is
       --physical-keyboard
           Emulate the keyboard by physically mapping the cody keyboard, without respecting the host's layout. In physical mode the second joystick is bound to the numpad
       --fast
           Run the cpu as fast as possible
       --writable-vectors
           Make the NMI/RESET/IRQ vectors writable during runtime
+      --zero-initialization
+          Zero initialize the RAM instead of using random bytes
       --palette <PALETTE>
           Color palette used for rendering [default: standard] [possible values: standard, alternative]
       --no-sound
@@ -71,7 +75,7 @@ Run Bitmap example: `cargo run --release -- --cartridge codybitmap.bin`
 Run Codybros example: `cargo run --release -- --cartridge codybros.bin`
 ![example_codybros.png](docs/example_codybros.png)
 
-Run Codylander example from UART: `cargo run --release -- --fix-newlines --uart1-source codylander.bas`
+Run Codylander example from UART: `cargo run --release -- --uart1-source codylander.bas`
 ![example_load_basic.png](docs/example_load_basic.png)
 ![example_codylander.png](docs/example_codylander.png)
 
