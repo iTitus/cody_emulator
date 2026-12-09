@@ -109,6 +109,8 @@ pub(crate) struct DebuggerUiState {
     character_view_color_indices: [u8; 4],
     character_texture_id: imgui::TextureId,
     sprite_view_index: u8,
+    sprite_bank_index_override: bool,
+    sprite_bank_index: u8,
     sprite_view_pos_override: bool,
     sprite_view_pos: [u8; 2],
     sprite_view_color_index_overrides: [bool; 2],
@@ -133,6 +135,8 @@ impl DebuggerUiState {
             character_view_color_indices: [0, 1, 0, 0],
             character_texture_id,
             sprite_view_index: 0,
+            sprite_bank_index_override: false,
+            sprite_bank_index: 0,
             sprite_view_pos_override: false,
             sprite_view_pos: [0; 2],
             sprite_view_color_index_overrides: [false; 2],
@@ -686,6 +690,21 @@ fn render_debug_view_impl<M: Memory>(
                             .build(&mut state.sprite_view_index);
 
                         ui.checkbox(
+                            "##toggle-sprite-bank",
+                            &mut state.sprite_bank_index_override,
+                        );
+                        if ui.is_item_hovered() {
+                            ui.tooltip_text("Sprite Bank override enabled");
+                        }
+                        ui.same_line();
+                        let [w, _] = ui.content_region_avail();
+                        let full = w * 3.0 / 4.0;
+                        ui.set_next_item_width(full);
+                        ui.slider_config("Bank", 0, 15)
+                            .flags(imgui::SliderFlags::ALWAYS_CLAMP)
+                            .build(&mut state.sprite_bank_index);
+
+                        ui.checkbox(
                             "##toggle-local-sprite-color-index",
                             &mut state.sprite_view_color_index_overrides[0],
                         );
@@ -764,6 +783,9 @@ fn render_debug_view_impl<M: Memory>(
                                 emulator_state,
                                 crate::device::vid::SpriteRenderData {
                                     sprite_index: Some(state.sprite_view_index),
+                                    sprite_bank_index_override: state
+                                        .sprite_bank_index_override
+                                        .then_some(state.sprite_bank_index),
                                     // row effects not implemented yet
                                     sprite_pos_x_override: state
                                         .sprite_view_pos_override
