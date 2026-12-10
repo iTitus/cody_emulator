@@ -1,8 +1,8 @@
-use crate::opcode::{AddressingMode, InstructionMeta, Opcode, get_instructions};
+use crate::opcode::{AddressingMode, InstructionMeta, Opcode, get_instruction, get_instructions};
 use itertools::Itertools;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::{Display, Formatter};
-use std::io::{Read, Write};
+use std::io::Write;
 use strum::Display;
 use thiserror::Error;
 
@@ -42,7 +42,9 @@ pub trait MnemonicDSL: Sized {
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, Display)]
 pub enum Mnemonic {
+    #[strum(to_string = "{0}")]
     Opcode(Opcode),
+    #[strum(to_string = "{0}")]
     PseudoOp(PseudoInstruction),
 }
 
@@ -84,27 +86,62 @@ impl From<Opcode> for Mnemonic {
     }
 }
 
-#[derive(Debug, Clone, Eq, PartialEq, Hash, Display)]
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub enum Parameter {
     None,
     A,
     X,
     Y,
-    #[strum(to_string = "#{0}")]
     Immediate(u8),
-    #[strum(to_string = "{0}")]
     Absolute(u16),
-    #[strum(to_string = "{0}")]
     Label(String),
-    #[strum(to_string = "({0})")]
     Indirect(Box<Parameter>),
-    #[strum(to_string = "{0:?}")]
     List(Vec<Parameter>),
+}
+
+impl Display for Parameter {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Parameter::None => write!(f, "None")?,
+            Parameter::A => write!(f, "A")?,
+            Parameter::X => write!(f, "X")?,
+            Parameter::Y => write!(f, "Y")?,
+            Parameter::Immediate(value) => write!(f, "#${value:02X}")?,
+            Parameter::Absolute(value) => {
+                if *value <= 255 {
+                    write!(f, "${value:02X}")?
+                } else {
+                    write!(f, "${value:04X}")?
+                }
+            }
+            Parameter::Label(label) => write!(f, "{label}")?,
+            Parameter::Indirect(parameter) => write!(f, "({parameter})")?,
+            Parameter::List(parameters) => {
+                if parameters.is_empty() {
+                    write!(f, "None")?;
+                } else {
+                    let mut first = true;
+                    for p in parameters {
+                        if !first {
+                            write!(f, ",")?;
+                        }
+                        write!(f, "{p}")?;
+                        first = false;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Parameter {
     pub fn label(label: impl Into<String>) -> Self {
         Self::Label(label.into())
+    }
+
+    pub fn indirect(parameter: Parameter) -> Self {
+        Self::Indirect(Box::new(parameter))
     }
 
     pub fn list(parameters: impl Into<Vec<Parameter>>) -> Self {
@@ -530,29 +567,249 @@ pub fn assemble(instructions: &[Instruction], w: impl Write) -> Result<(), Assem
     Ok(())
 }
 
-pub fn disassemble(_r: impl Read) -> Vec<Instruction> {
-    let instructions = vec![];
-    // TODO
-    /*loop {
-        let mut buf = [0];
-        let result = r.read_exact(&mut buf);
-        if let Err(e) = &result {
-            if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                break;
-            }
-        }
-        result.unwrap();
-        let opcode = buf[0];
+#[derive(Debug, Clone)]
+pub struct DisassembledInstruction {
+    pub instruction: Option<Instruction>,
+    pub offset: u16,
+    pub bytes: Vec<u8>,
+}
 
-        if let Some(opcode) = get_instruction(opcode) {
-            if let Ok(instruction) = opcode.read_parameters(r.by_ref()) {
-                instructions.push(instruction);
-            } else {
-                instructions.push(crate::opcode::Opcode::Invalid.iinsn());
-            }
+impl Display for DisassembledInstruction {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(f, "0x{:04X}: ", self.offset)?;
+        if let Some(instruction) = &self.instruction {
+            write!(f, "{instruction}")?;
         } else {
-            instructions.push(crate::opcode::Opcode::NOP.iinsn());
+            write!(f, ".bytes {:?}", self.bytes)?;
         }
-    }*/
+        Ok(())
+    }
+}
+
+pub fn disassemble(pc: u16, bytes: &[u8]) -> Vec<DisassembledInstruction> {
+    let mut instructions = vec![];
+    let mut jump_targets: HashSet<u16> = HashSet::default();
+
+    let mut offset: u16 = 0;
+    while (offset as usize) < bytes.len()
+        && let Some(current_pc) = pc.checked_add(offset)
+    {
+        let opcode_index = bytes[offset as usize];
+
+        if let Some(opcode) = get_instruction(opcode_index) {
+            let p_width = opcode.parameter_width();
+            if let Some(last_index) = offset.checked_add(p_width)
+                && (last_index as usize) < bytes.len()
+            {
+                let param_1 = match opcode.parameter_1 {
+                    AddressingMode::None => Parameter::None,
+                    AddressingMode::Accumulator => Parameter::A,
+                    AddressingMode::Immediate => Parameter::Immediate(bytes[(offset + 1) as usize]),
+                    AddressingMode::Absolute => {
+                        let target = u16::from_le_bytes([
+                            bytes[(offset + 1) as usize],
+                            bytes[(offset + 2) as usize],
+                        ]);
+                        if opcode.opcode.is_jump() {
+                            jump_targets.insert(target);
+                            Parameter::Label(format!("L_{target:04X}"))
+                        } else {
+                            Parameter::Absolute(target)
+                        }
+                    }
+                    AddressingMode::AbsoluteIndexedX => Parameter::list([
+                        Parameter::Absolute(u16::from_le_bytes([
+                            bytes[(offset + 1) as usize],
+                            bytes[(offset + 2) as usize],
+                        ])),
+                        Parameter::X,
+                    ]),
+                    AddressingMode::AbsoluteIndexedY => Parameter::list([
+                        Parameter::Absolute(u16::from_le_bytes([
+                            bytes[(offset + 1) as usize],
+                            bytes[(offset + 2) as usize],
+                        ])),
+                        Parameter::Y,
+                    ]),
+                    AddressingMode::AbsoluteIndirect => {
+                        Parameter::indirect(Parameter::Absolute(u16::from_le_bytes([
+                            bytes[(offset + 1) as usize],
+                            bytes[(offset + 2) as usize],
+                        ])))
+                    }
+                    AddressingMode::AbsoluteIndexedIndirectX => {
+                        Parameter::indirect(Parameter::list([
+                            Parameter::Absolute(u16::from_le_bytes([
+                                bytes[(offset + 1) as usize],
+                                bytes[(offset + 2) as usize],
+                            ])),
+                            Parameter::X,
+                        ]))
+                    }
+                    AddressingMode::ProgramCounterRelative => {
+                        let pc_after = current_pc.wrapping_add(opcode.width());
+                        let offset = bytes[(offset + 1) as usize] as i8;
+                        let target = pc_after.wrapping_add_signed(offset as i16);
+                        jump_targets.insert(target);
+                        Parameter::Label(format!("L_{target:04X}"))
+                    }
+                    AddressingMode::ZeroPage => {
+                        Parameter::Absolute(bytes[(offset + 1) as usize] as u16)
+                    }
+                    AddressingMode::ZeroPageIndexedX => Parameter::list([
+                        Parameter::Absolute(bytes[(offset + 1) as usize] as u16),
+                        Parameter::X,
+                    ]),
+                    AddressingMode::ZeroPageIndexedY => Parameter::list([
+                        Parameter::Absolute(bytes[(offset + 1) as usize] as u16),
+                        Parameter::Y,
+                    ]),
+                    AddressingMode::ZeroPageIndirect => Parameter::indirect(Parameter::Absolute(
+                        bytes[(offset + 1) as usize] as u16,
+                    )),
+                    AddressingMode::ZeroPageIndexedIndirectX => {
+                        Parameter::indirect(Parameter::list([
+                            Parameter::Absolute(bytes[(offset + 1) as usize] as u16),
+                            Parameter::X,
+                        ]))
+                    }
+                    AddressingMode::ZeroPageIndirectIndexedY => Parameter::list([
+                        Parameter::indirect(Parameter::Absolute(
+                            bytes[(offset + 1) as usize] as u16,
+                        )),
+                        Parameter::Y,
+                    ]),
+                };
+                offset += opcode.parameter_1.width(); // param 1 width
+
+                let param_2 = match opcode.parameter_2 {
+                    AddressingMode::None => Parameter::None,
+                    AddressingMode::Accumulator => Parameter::A,
+                    AddressingMode::Immediate => Parameter::Immediate(bytes[(offset + 1) as usize]),
+                    AddressingMode::Absolute => {
+                        let target = u16::from_le_bytes([
+                            bytes[(offset + 1) as usize],
+                            bytes[(offset + 2) as usize],
+                        ]);
+                        if opcode.opcode.is_jump() {
+                            jump_targets.insert(target);
+                            Parameter::Label(format!("L_{target:04X}"))
+                        } else {
+                            Parameter::Absolute(target)
+                        }
+                    }
+                    AddressingMode::AbsoluteIndexedX => Parameter::list([
+                        Parameter::Absolute(u16::from_le_bytes([
+                            bytes[(offset + 1) as usize],
+                            bytes[(offset + 2) as usize],
+                        ])),
+                        Parameter::X,
+                    ]),
+                    AddressingMode::AbsoluteIndexedY => Parameter::list([
+                        Parameter::Absolute(u16::from_le_bytes([
+                            bytes[(offset + 1) as usize],
+                            bytes[(offset + 2) as usize],
+                        ])),
+                        Parameter::Y,
+                    ]),
+                    AddressingMode::AbsoluteIndirect => {
+                        Parameter::indirect(Parameter::Absolute(u16::from_le_bytes([
+                            bytes[(offset + 1) as usize],
+                            bytes[(offset + 2) as usize],
+                        ])))
+                    }
+                    AddressingMode::AbsoluteIndexedIndirectX => {
+                        Parameter::indirect(Parameter::list([
+                            Parameter::Absolute(u16::from_le_bytes([
+                                bytes[(offset + 1) as usize],
+                                bytes[(offset + 2) as usize],
+                            ])),
+                            Parameter::X,
+                        ]))
+                    }
+                    AddressingMode::ProgramCounterRelative => {
+                        let pc_after = current_pc.wrapping_add(opcode.width());
+                        let offset = bytes[(offset + 1) as usize] as i8;
+                        let target = pc_after.wrapping_add_signed(offset as i16);
+                        jump_targets.insert(target);
+                        Parameter::Label(format!("L_{target:04X}"))
+                    }
+                    AddressingMode::ZeroPage => {
+                        Parameter::Absolute(bytes[(offset + 1) as usize] as u16)
+                    }
+                    AddressingMode::ZeroPageIndexedX => Parameter::list([
+                        Parameter::Absolute(bytes[(offset + 1) as usize] as u16),
+                        Parameter::X,
+                    ]),
+                    AddressingMode::ZeroPageIndexedY => Parameter::list([
+                        Parameter::Absolute(bytes[(offset + 1) as usize] as u16),
+                        Parameter::Y,
+                    ]),
+                    AddressingMode::ZeroPageIndirect => Parameter::indirect(Parameter::Absolute(
+                        bytes[(offset + 1) as usize] as u16,
+                    )),
+                    AddressingMode::ZeroPageIndexedIndirectX => {
+                        Parameter::indirect(Parameter::list([
+                            Parameter::Absolute(bytes[(offset + 1) as usize] as u16),
+                            Parameter::X,
+                        ]))
+                    }
+                    AddressingMode::ZeroPageIndirectIndexedY => Parameter::list([
+                        Parameter::indirect(Parameter::Absolute(
+                            bytes[(offset + 1) as usize] as u16,
+                        )),
+                        Parameter::Y,
+                    ]),
+                };
+                offset += opcode.parameter_2.width(); // param 2 width
+
+                let parameter = match (param_1, param_2) {
+                    (p, Parameter::None) | (Parameter::None, p) => p,
+                    (p1, p2) => Parameter::list([p1, p2]),
+                };
+
+                instructions.push(DisassembledInstruction {
+                    instruction: Some(Instruction {
+                        label: None,
+                        mnemonic: opcode.opcode.into(),
+                        parameter,
+                    }),
+                    offset: current_pc,
+                    bytes: bytes[offset as usize..=last_index as usize].to_vec(),
+                });
+
+                if last_index == u16::MAX {
+                    // special case if the last instruction reaches until 0xFFFF
+                    break;
+                }
+                offset += 1; // opcode width
+                continue;
+            }
+        }
+
+        // fallback due to failure: unknown opcode or missing parameters
+        instructions.push(DisassembledInstruction {
+            instruction: None,
+            offset: current_pc,
+            bytes: vec![opcode_index],
+        });
+        if offset == u16::MAX {
+            // special case for the last byte
+            break;
+        }
+        offset += 1; // just the opcode width
+    }
+
+    // second pass to add labels
+    for insn in &mut instructions {
+        if let Some(instruction) = &mut insn.instruction
+            && jump_targets.remove(&insn.offset)
+        {
+            instruction.label = Some(format!("L_{:04X}", insn.offset));
+        }
+    }
+
+    // TODO: what to do with unresolved labels?
+
     instructions
 }

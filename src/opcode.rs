@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
+use strum::Display;
+
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, Display)]
 pub enum Opcode {
     ADC,
     AND,
@@ -138,6 +140,23 @@ impl Opcode {
             parameter_2,
             cycles,
         }
+    }
+
+    pub const fn is_jump(&self) -> bool {
+        matches!(
+            self,
+            Self::JMP
+                | Self::JSR
+                | Self::BRA
+                | Self::BEQ
+                | Self::BNE
+                | Self::BCC
+                | Self::BCS
+                | Self::BMI
+                | Self::BPL
+                | Self::BVC
+                | Self::BVS
+        )
     }
 }
 

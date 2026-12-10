@@ -1,6 +1,5 @@
 use clap::{Parser, ValueEnum};
 use clap_num::maybe_hex;
-use cody_emulator::assembler::disassemble;
 use cody_emulator::cpu;
 use cody_emulator::frontend;
 use log::info;
@@ -299,12 +298,4 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         random_ram: !cli.zero_initialization,
     })?;
     Ok(())
-}
-
-#[allow(dead_code)]
-fn dis(data: &[u8]) {
-    let instructions = disassemble(data);
-    for insn in instructions {
-        println!("{insn}");
-    }
 }
