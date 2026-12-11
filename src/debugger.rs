@@ -8,6 +8,7 @@ use std::{
 use log::{info, warn};
 
 use crate::{
+    assembler::disassemble,
     cpu::{Cpu, Status},
     frontend::EmulatorState,
     memory::Memory,
@@ -351,109 +352,178 @@ fn render_debug_view_impl<M: Memory>(
                     state.memory_view_selected = vec![false; len];
                 }
 
-                let first_mem_line = (state.memory_view_start & !0xF) >> 4;
-                let last_mem_line = (state.memory_view_end & !0xF) >> 4;
-                let total_rows = 1 + last_mem_line
-                    .checked_sub(first_mem_line)
-                    .map(|x| x + 1)
-                    .unwrap_or_default()
-                    .min(16);
+                let mut memory = vec![0; len];
+                for i in 0..len as u16 {
+                    memory[i as usize] = cpu.memory.force_read_u8(state.memory_view_start + i);
+                }
 
-                if let Some(_t) = ui.begin_table_header_with_sizing(
-                    "memory-view",
-                    std::array::from_fn::<_, 17, _>(|i| {
-                        if i == 0 {
-                            let mut col = imgui::TableColumnSetup::new(String::new());
-                            col.init_width_or_weight = 25.0;
-                            col
-                        } else {
-                            let mut col = imgui::TableColumnSetup::new(format!("{:X}", i - 1));
-                            col.init_width_or_weight = 10.0;
-                            col
-                        }
-                    }),
-                    imgui::TableFlags::SIZING_FIXED_FIT
-                        | imgui::TableFlags::SCROLL_Y
-                        | imgui::TableFlags::PRECISE_WIDTHS
-                        | imgui::TableFlags::NO_KEEP_COLUMNS_VISIBLE
-                        | imgui::TableFlags::NO_HOST_EXTEND_X,
-                    [0.0, total_rows as f32 * ui.text_line_height_with_spacing()],
-                    0.0,
-                ) {
-                    ui.table_next_row();
-                    let mut cur_row = state.memory_view_start >> 4;
-                    ui.table_set_column_index(0);
-                    ui.text(format!("{:04X}", state.memory_view_start & !0xF));
-                    for addr in state.memory_view_start..=state.memory_view_end {
-                        let _id = ui.push_id_usize(addr as usize);
+                if let Some(_tab_bar) = ui.tab_bar("tab-bar") {
+                    if let Some(_tab) = ui.tab_item("Hex Editor") {
+                        let first_mem_line = (state.memory_view_start & !0xF) >> 4;
+                        let last_mem_line = (state.memory_view_end & !0xF) >> 4;
+                        let total_rows = 1 + last_mem_line
+                            .checked_sub(first_mem_line)
+                            .map(|x| x + 1)
+                            .unwrap_or_default()
+                            .min(16);
 
-                        let row = addr >> 4;
-                        if row != cur_row {
-                            ui.table_next_row();
-                            cur_row += 1;
-
-                            ui.table_set_column_index(0);
-                            ui.text(format!("{:04X}", addr & !0xF));
-                        }
-                        ui.table_set_column_index((addr & 0xF) as usize + 1);
-
-                        // color memory of current pc and breakpoints
-                        let _ct = if addr == cpu.pc {
-                            Some(ui.push_style_color(imgui::StyleColor::Text, [0.0, 1.0, 1.0, 1.0]))
-                        } else if cpu.debugger.breakpoints.contains(&addr) {
-                            Some(ui.push_style_color(imgui::StyleColor::Text, [1.0, 0.0, 0.0, 1.0]))
-                        } else {
-                            None
-                        };
-
-                        let value = cpu.memory.force_read_u8(addr);
-                        let idx = (addr - state.memory_view_start) as usize;
-                        if ui
-                            .selectable_config(format!("{value:02X}"))
-                            .selected(state.memory_view_selected[idx])
-                            .build()
-                        {
-                            // broken
-                        }
-
-                        drop(_ct); // reset color
-
-                        if ui.is_item_hovered()
-                            && ui.is_mouse_double_clicked(imgui::MouseButton::Left)
-                        {
-                            ui.open_popup("edit-mem");
-                        } else if ui.is_item_clicked() {
-                            // workaround for selectable being broken
-                            if state.memory_view_selected[idx] {
-                                if ui.io().key_ctrl {
-                                    state.memory_view_selected[idx] = false;
+                        if let Some(_t) = ui.begin_table_header_with_sizing(
+                            "memory-view",
+                            std::array::from_fn::<_, 17, _>(|i| {
+                                if i == 0 {
+                                    let mut col = imgui::TableColumnSetup::new(String::new());
+                                    col.init_width_or_weight = 25.0;
+                                    col
                                 } else {
-                                    state.memory_view_selected.fill(false);
+                                    let mut col =
+                                        imgui::TableColumnSetup::new(format!("{:X}", i - 1));
+                                    col.init_width_or_weight = 10.0;
+                                    col
                                 }
-                            } else {
-                                if !ui.io().key_ctrl {
-                                    state.memory_view_selected.fill(false);
+                            }),
+                            imgui::TableFlags::SIZING_FIXED_FIT
+                                | imgui::TableFlags::SCROLL_Y
+                                | imgui::TableFlags::PRECISE_WIDTHS
+                                | imgui::TableFlags::NO_KEEP_COLUMNS_VISIBLE
+                                | imgui::TableFlags::NO_HOST_EXTEND_X,
+                            [0.0, total_rows as f32 * ui.text_line_height_with_spacing()],
+                            0.0,
+                        ) {
+                            ui.table_next_row();
+                            let mut cur_row = state.memory_view_start >> 4;
+                            ui.table_set_column_index(0);
+                            ui.text(format!("{:04X}", state.memory_view_start & !0xF));
+                            for addr in state.memory_view_start..=state.memory_view_end {
+                                let _id = ui.push_id_usize(addr as usize);
+
+                                let row = addr >> 4;
+                                if row != cur_row {
+                                    ui.table_next_row();
+                                    cur_row += 1;
+
+                                    ui.table_set_column_index(0);
+                                    ui.text(format!("{:04X}", addr & !0xF));
                                 }
-                                state.memory_view_selected[idx] = true;
+                                ui.table_set_column_index((addr & 0xF) as usize + 1);
+
+                                // color memory of current pc and breakpoints
+                                let _ct = if addr == cpu.pc {
+                                    Some(ui.push_style_color(
+                                        imgui::StyleColor::Text,
+                                        [0.0, 1.0, 1.0, 1.0],
+                                    ))
+                                } else if cpu.debugger.breakpoints.contains(&addr) {
+                                    Some(ui.push_style_color(
+                                        imgui::StyleColor::Text,
+                                        [1.0, 0.0, 0.0, 1.0],
+                                    ))
+                                } else {
+                                    None
+                                };
+
+                                let idx = (addr - state.memory_view_start) as usize;
+                                let value = memory[idx];
+                                if ui
+                                    .selectable_config(format!("{value:02X}"))
+                                    .selected(state.memory_view_selected[idx])
+                                    .build()
+                                {
+                                    // broken
+                                }
+
+                                drop(_ct); // reset color
+
+                                if ui.is_item_hovered()
+                                    && ui.is_mouse_double_clicked(imgui::MouseButton::Left)
+                                {
+                                    ui.open_popup("edit-mem");
+                                } else if ui.is_item_clicked() {
+                                    // workaround for selectable being broken
+                                    if state.memory_view_selected[idx] {
+                                        if ui.io().key_ctrl {
+                                            state.memory_view_selected[idx] = false;
+                                        } else {
+                                            state.memory_view_selected.fill(false);
+                                        }
+                                    } else {
+                                        if !ui.io().key_ctrl {
+                                            state.memory_view_selected.fill(false);
+                                        }
+                                        state.memory_view_selected[idx] = true;
+                                    }
+                                }
+                                ui.popup("edit-mem", || {
+                                    ui.set_keyboard_focus_here();
+
+                                    let mut value = value;
+                                    if ui
+                                        .input_scalar(format!("{addr:04X}"), &mut value)
+                                        .display_format("%02X")
+                                        .enter_returns_true(true)
+                                        .build()
+                                    {
+                                        cpu.memory.force_write_u8(addr, value);
+                                        ui.close_current_popup();
+                                    }
+                                    if ui.is_key_pressed(imgui::Key::Escape) {
+                                        ui.close_current_popup();
+                                    }
+                                });
                             }
                         }
-                        ui.popup("edit-mem", || {
-                            ui.set_keyboard_focus_here();
+                    }
 
-                            let mut value = value;
-                            if ui
-                                .input_scalar(format!("{addr:04X}"), &mut value)
-                                .display_format("%02X")
-                                .enter_returns_true(true)
-                                .build()
-                            {
-                                cpu.memory.force_write_u8(addr, value);
-                                ui.close_current_popup();
-                            }
-                            if ui.is_key_pressed(imgui::Key::Escape) {
-                                ui.close_current_popup();
-                            }
-                        });
+                    if let Some(_tab) = ui.tab_item("Disassembler") {
+                        let dis = disassemble(state.memory_view_start, &memory);
+                        ui.child_window("disassembly")
+                            .size([0.0, dis.len().min(16) as f32 * ui.text_line_height()])
+                            .always_vertical_scrollbar(true)
+                            .build(|| {
+                                if ui.button("Jump to PC") {
+                                    state.memory_view_start = cpu.pc;
+                                    state.memory_view_end =
+                                        state.memory_view_start.saturating_add(0x0100);
+                                }
+                                ui.same_line();
+                                ui.text_disabled("(?)");
+                                if ui.is_item_hovered() {
+                                    ui.tooltip_text(
+                                        "Double-click an instruction to add or remove breakpoint",
+                                    );
+                                }
+
+                                for (i, d) in dis.iter().enumerate() {
+                                    let _id = ui.push_id_usize(i);
+
+                                    // color memory of current pc and breakpoints
+                                    let _ct = if d.offset == cpu.pc {
+                                        Some(ui.push_style_color(
+                                            imgui::StyleColor::Text,
+                                            [0.0, 1.0, 1.0, 1.0],
+                                        ))
+                                    } else if cpu.debugger.breakpoints.contains(&d.offset) {
+                                        Some(ui.push_style_color(
+                                            imgui::StyleColor::Text,
+                                            [1.0, 0.0, 0.0, 1.0],
+                                        ))
+                                    } else {
+                                        None
+                                    };
+
+                                    ui.selectable_config(format!("{d}"))
+                                        .flags(imgui::SelectableFlags::ALLOW_ITEM_OVERLAP)
+                                        .build();
+
+                                    drop(_ct); // reset color
+
+                                    if ui.is_item_hovered()
+                                        && ui.is_mouse_double_clicked(imgui::MouseButton::Left)
+                                        && !cpu.debugger.breakpoints.remove(&d.offset)
+                                    {
+                                        cpu.debugger.breakpoints.insert(d.offset);
+                                    }
+                                }
+                            });
                     }
                 }
             }
@@ -473,20 +543,31 @@ fn render_debug_view_impl<M: Memory>(
                     cpu.debugger.breakpoints.insert(new_bp);
                 }
 
+                let mut bps: Vec<_> = cpu.debugger.breakpoints.iter().copied().collect();
+                bps.sort();
                 ui.child_window("breakpoint-list")
-                    .size([
-                        0.0,
-                        cpu.debugger.breakpoints.len().min(8) as f32 * ui.text_line_height(),
-                    ])
+                    .size([0.0, bps.len().min(8) as f32 * ui.text_line_height()])
                     .always_vertical_scrollbar(true)
                     .build(|| {
-                        let mut bps: Vec<_> = cpu.debugger.breakpoints.iter().copied().collect();
-                        bps.sort();
                         for bp in bps {
                             let _id = ui.push_id_usize(bp as usize);
+
+                            // color memory of current pc and breakpoints
+                            let _ct = if bp == cpu.pc {
+                                Some(ui.push_style_color(
+                                    imgui::StyleColor::Text,
+                                    [0.0, 1.0, 1.0, 1.0],
+                                ))
+                            } else {
+                                None
+                            };
+
                             ui.selectable_config(format!("0x{bp:04X}"))
                                 .flags(imgui::SelectableFlags::ALLOW_ITEM_OVERLAP)
                                 .build();
+
+                            drop(_ct); // reset color
+
                             ui.same_line();
                             if ui.small_button("Delete") {
                                 cpu.debugger.breakpoints.remove(&bp);

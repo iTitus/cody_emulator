@@ -576,11 +576,15 @@ pub struct DisassembledInstruction {
 
 impl Display for DisassembledInstruction {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "0x{:04X}: ", self.offset)?;
+        write!(f, "{:04X}: ", self.offset)?;
         if let Some(instruction) = &self.instruction {
             write!(f, "{instruction}")?;
         } else {
-            write!(f, ".bytes {:?}", self.bytes)?;
+            write!(
+                f,
+                ".byte {}",
+                self.bytes.iter().map(|b| format!("${b:02X}")).join(", ")
+            )?;
         }
         Ok(())
     }
