@@ -826,7 +826,9 @@ impl<M: Memory> ApplicationHandler for App<M> {
 
         // print once per second if cpu is running
         static LAST_PRINT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        if LAST_PRINT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 60 == 0
+        if LAST_PRINT
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .is_multiple_of(60)
             && total_cycles > 0
         {
             debug!(
