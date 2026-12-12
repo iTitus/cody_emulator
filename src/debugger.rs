@@ -320,6 +320,8 @@ fn render_debug_view_impl<M: Memory>(
 
                 let value_str = format!("0x{:04X}", cpu.pc);
                 editable_register(ui, "PC", &mut cpu.pc, &value_str, "%04X");
+
+                ui.selectable(format!("Cycles: {}", cpu.cycle));
             }
 
             if ui.collapsing_header("Memory", imgui::TreeNodeFlags::empty()) {

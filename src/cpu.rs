@@ -45,7 +45,7 @@ pub struct Cpu<M> {
     /// true if waiting for interrupt
     wai: bool,
     /// cycles elapsed since turning on
-    cycle: usize,
+    pub(crate) cycle: usize,
     #[cfg(feature = "debugger")]
     pub debugger: crate::debugger::Debugger,
 }

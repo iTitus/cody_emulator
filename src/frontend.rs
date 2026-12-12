@@ -10,7 +10,7 @@ use crate::device::vid::{HEIGHT, WIDTH};
 use crate::memory::Memory;
 use crate::memory::contiguous::Contiguous;
 use crate::memory::mapped::MappedMemory;
-use log::{info, trace};
+use log::{debug, info};
 use pixels::{Pixels, ScalingMode, SurfaceTexture};
 use std::io::{BufRead, Cursor};
 use std::path::PathBuf;
@@ -823,9 +823,18 @@ impl<M: Memory> ApplicationHandler for App<M> {
 
             realtime_elapsed
         };
-        trace!(
-            "frame time: {frame_time:?}, instructions: {total_instructions}, cycles: {total_cycles}"
-        );
+
+        // print once per second if cpu is running
+        static LAST_PRINT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        if LAST_PRINT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 60 == 0
+            && total_cycles > 0
+        {
+            debug!(
+                "frame time: {frame_time:?}, instructions: {total_instructions},  instructions/s: {:.0}, cycles: {total_cycles}, cycles/s: {:.0}",
+                total_instructions as f64 / frame_time.as_secs_f64(),
+                total_cycles as f64 / frame_time.as_secs_f64()
+            );
+        }
 
         #[cfg(feature = "debugger")]
         if let Some(imgui_state) = &mut state.imgui_state {

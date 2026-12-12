@@ -149,8 +149,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         if env::var(env_logger::DEFAULT_FILTER_ENV).is_err() {
             match cli.verbose {
                 0 => env::set_var(env_logger::DEFAULT_FILTER_ENV, "info"),
-                1 => env::set_var(env_logger::DEFAULT_FILTER_ENV, "debug"),
-                2.. => env::set_var(env_logger::DEFAULT_FILTER_ENV, "trace"),
+                1 => env::set_var(env_logger::DEFAULT_FILTER_ENV, "cody_emulator=debug,info"),
+                2.. => env::set_var(env_logger::DEFAULT_FILTER_ENV, "cody_emulator=trace,info"),
             }
         }
     }
